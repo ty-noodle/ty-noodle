@@ -2,145 +2,88 @@
 
 import { useState, useTransition } from "react";
 import Link from "next/link";
-import { Plus, Search, MapPin, PencilLine, Trash2, Factory } from "lucide-react";
-import { SettingsShell } from "@/components/settings/settings-shell";
+import { useRouter } from "next/navigation";
+import { ChevronLeft, Link2, MoreVertical, Plus, Search } from "lucide-react";
+import { AppSidebarLayout } from "@/components/app-sidebar";
 import { SupplierForm } from "@/components/settings/supplier-form";
-import { deleteSupplierAction } from "@/components/settings/suppliers-delete-action";
+import { SupplierProductsDialog } from "@/components/settings/supplier-products-dialog";
+import { deleteSupplierAction } from "./actions";
 import type { SettingsSupplier } from "@/lib/settings/admin";
+import type { StockProductOption } from "@/lib/stock/admin";
 
 type Props = {
   initialSuppliers: SettingsSupplier[];
   nextSupplierCode: string;
   editingSupplier: SettingsSupplier | null;
   createParam?: string;
+  linkingSupplier: SettingsSupplier | null;
+  products: StockProductOption[];
+  linkedProductIds: string[];
 };
 
-export function SettingsSuppliersPageClient({
-  initialSuppliers,
-  nextSupplierCode,
-  editingSupplier,
-  createParam,
-}: Props) {
+export function SettingsSuppliersPageClient({ initialSuppliers, nextSupplierCode, editingSupplier, createParam, linkingSupplier, products, linkedProductIds }: Props) {
+  const router = useRouter();
   const [isDeleting, startDeleteTransition] = useTransition();
+  const [searchTerm, setSearchTerm] = useState("");
+  const [menuId, setMenuId] = useState<string | null>(null);
+  const [message, setMessage] = useState("");
+  const query = searchTerm.trim().toLowerCase();
+  const filteredSuppliers = initialSuppliers.filter((supplier) => `${supplier.name} ${supplier.code}`.toLowerCase().includes(query));
 
-  async function handleDelete(id: string, name: string) {
+  function handleDelete(id: string, name: string) {
     if (!confirm(`คุณต้องการลบผู้ขาย "${name}" ใช่หรือไม่?`)) return;
     startDeleteTransition(async () => {
-      const res = await deleteSupplierAction(id);
-      if (!res.success) alert(res.error ?? "ลบไม่สำเร็จ");
+      try {
+        const result = await deleteSupplierAction(id);
+        if (!result.success) setMessage(result.error ?? "ลบไม่สำเร็จ");
+        else { setMenuId(null); router.refresh(); }
+      } catch { setMessage("เชื่อมต่อไม่สำเร็จ กรุณาลองใหม่"); }
     });
   }
 
-  const [searchTerm, setSearchTerm] = useState("");
-  const showCreateForm = createParam !== undefined;
-
-  const filteredSuppliers = initialSuppliers.filter(s => 
-    s.name.toLowerCase().includes(searchTerm.toLowerCase()) || 
-    s.code.toLowerCase().includes(searchTerm.toLowerCase())
-  );
+  function closeProducts() { router.replace("/settings/suppliers", { scroll: false }); }
 
   return (
-    <SettingsShell
-      title="จัดการผู้ขาย"
-      description="เพิ่ม แก้ไข และจัดการข้อมูลผู้ขาย (Suppliers)"
-      titleIcon={Factory}
-    >
-      <div className="space-y-6">
-        {/* Header Actions */}
-        <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
-          <div className="relative flex-1 max-w-md">
-            <Search className="absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
-            <input
-              type="text"
-              value={searchTerm}
-              onChange={(e) => setSearchTerm(e.target.value)}
-              placeholder="ค้นหาชื่อผู้ขายหรือรหัส..."
-              className="w-full rounded-2xl border border-slate-200 bg-white py-2.5 pl-10 pr-4 text-sm outline-none transition focus:border-[#003366] focus:ring-4 focus:ring-[#003366]/5"
-            />
+    <AppSidebarLayout>
+      <div className="fixed inset-0 z-[60] flex flex-col overflow-hidden bg-white text-[#111] lg:static lg:z-auto lg:min-h-screen" style={{ fontFamily: "var(--font-sukhumvit), sans-serif" }}>
+        <header className="flex h-[50px] shrink-0 items-center gap-2 bg-[#003366] px-3 text-white lg:h-16 lg:px-8">
+          <Link href="/settings" aria-label="กลับหน้าตั้งค่า" className="flex size-11 shrink-0 items-center justify-center"><ChevronLeft size={25} /></Link>
+          <h1 className="min-w-0 flex-1 text-[21px] font-bold text-white lg:text-2xl">จัดการผู้ขาย</h1>
+          <Link href="/settings/suppliers?create" className="flex min-h-11 items-center gap-2 px-1 text-lg font-bold"><Plus size={24} />เพิ่ม</Link>
+        </header>
+        <main className="w-full flex-1 overflow-y-auto px-4 pb-6 pt-4 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden lg:mx-auto lg:max-w-5xl lg:px-8">
+          <div className="relative">
+            <Search className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2" size={22} />
+            <input type="search" value={searchTerm} onChange={(event) => setSearchTerm(event.target.value)} aria-label="ค้นหาผู้ขาย" placeholder="ค้นหาชื่อโรงงาน / ผู้ขาย"
+              className="h-10 w-full rounded-md border border-slate-400 bg-white pl-10 pr-3 text-base text-black outline-none placeholder:text-black focus:border-[#003366] focus:ring-1 focus:ring-[#003366]" />
           </div>
-          <Link
-            href="/settings/suppliers?create"
-            className="inline-flex items-center justify-center gap-2 rounded-2xl bg-[#003366] px-5 py-2.5 text-sm font-bold text-white shadow-lg shadow-[#003366]/20 transition active:scale-95 hover:brightness-110"
-          >
-            <Plus className="h-5 w-5" strokeWidth={3} />
-            <span>เพิ่มผู้ขายใหม่</span>
-          </Link>
-        </div>
-
-        {/* Suppliers Grid */}
-        <div className="grid grid-cols-1 gap-4 lg:grid-cols-2 xl:grid-cols-3">
-          {filteredSuppliers.map((supplier) => (
-            <div
-              key={supplier.id}
-              className="group relative flex flex-col overflow-hidden rounded-[2rem] border border-slate-200 bg-white transition-all hover:border-[#003366]/30 hover:shadow-xl hover:shadow-slate-200/50"
-            >
-              <div className="p-6">
-                <div className="flex items-start justify-between gap-4">
-                  <div className="min-w-0 flex-1">
-                    <div className="flex items-center gap-2">
-                      <span className="inline-flex rounded-lg bg-slate-100 px-2 py-0.5 text-[10px] font-bold tracking-wider text-slate-500">
-                        {supplier.code}
-                      </span>
+          {message && <p role="status" className="mt-3 text-sm">{message}</p>}
+          <h2 className="mt-5 border-b border-slate-300 pb-3 text-lg font-bold">โรงงาน / ผู้ขาย</h2>
+          <ul>
+            {filteredSuppliers.map((supplier) => (
+              <li key={supplier.id} className="relative flex min-h-[58px] items-center gap-2 border-b border-slate-300 py-1.5">
+                <Link href={`/settings/suppliers?link=${supplier.id}`} className="flex min-h-11 min-w-0 flex-1 items-center break-words text-[17px] font-bold leading-snug">{supplier.name}</Link>
+                <Link href={`/settings/suppliers?link=${supplier.id}`} aria-label={`ผูกสินค้า ${supplier.name}`} className="flex min-h-11 shrink-0 items-center gap-1.5 text-[15px] font-semibold text-[#003366]"><Link2 size={19} />ผูกสินค้า</Link>
+                <button type="button" aria-label={`จัดการ ${supplier.name}`} aria-expanded={menuId === supplier.id} onClick={() => setMenuId(menuId === supplier.id ? null : supplier.id)} className="flex size-11 shrink-0 items-center justify-center"><MoreVertical size={20} /></button>
+                {menuId === supplier.id && (
+                  <>
+                    <button type="button" aria-label="ปิดเมนู" onClick={() => setMenuId(null)} className="fixed inset-0 z-10 cursor-default" />
+                    <div className="absolute right-0 top-[calc(100%-4px)] z-20 min-w-36 rounded-md border border-slate-200 bg-white p-1 shadow-lg" onKeyDown={(event) => { if (event.key === "Escape") setMenuId(null); }}>
+                      <Link href={`/settings/suppliers?edit=${supplier.id}`} onClick={() => setMenuId(null)} className="flex min-h-11 items-center rounded px-3 text-sm hover:bg-slate-50">แก้ไขผู้ขาย</Link>
+                      <button type="button" disabled={isDeleting} onClick={() => handleDelete(supplier.id, supplier.name)} className="flex min-h-11 w-full items-center rounded px-3 text-sm text-red-800 hover:bg-red-50 disabled:opacity-50">{isDeleting ? "กำลังลบ..." : "ลบผู้ขาย"}</button>
                     </div>
-                    <h3 className="mt-1 truncate text-lg font-bold text-slate-900 group-hover:text-[#003366]">
-                      {supplier.name}
-                    </h3>
-                  </div>
-                  
-                  <div className="flex gap-1 opacity-0 transition-opacity group-hover:opacity-100 max-lg:opacity-100">
-                    <Link
-                      href={`/settings/suppliers?edit=${supplier.id}`}
-                      className="flex h-9 w-9 items-center justify-center rounded-xl bg-slate-50 text-slate-400 transition hover:bg-[#003366]/10 hover:text-[#003366]"
-                      title="แก้ไข"
-                    >
-                      <PencilLine className="h-4.5 w-4.5" />
-                    </Link>
-                    <button
-                      onClick={() => handleDelete(supplier.id, supplier.name)}
-                      disabled={isDeleting}
-                      className="flex h-9 w-9 items-center justify-center rounded-xl bg-slate-50 text-slate-400 transition hover:bg-rose-50 hover:text-rose-600"
-                      title="ลบ"
-                    >
-                      <Trash2 className="h-4.5 w-4.5" />
-                    </button>
-                  </div>
-                </div>
-
-                <div className="mt-4 flex items-start gap-2 text-sm text-slate-500">
-                  <MapPin className="mt-0.5 h-4 w-4 shrink-0 text-slate-300" />
-                  <p className="line-clamp-2 leading-relaxed">
-                    {supplier.address || "ไม่ได้ระบุที่อยู่"}
-                  </p>
-                </div>
-              </div>
-            </div>
-          ))}
-
-          {initialSuppliers.length === 0 && (
-            <div className="col-span-full py-20 text-center">
-              <div className="mx-auto flex h-20 w-20 items-center justify-center rounded-full bg-slate-50 text-slate-300">
-                <Factory className="h-10 w-10" />
-              </div>
-              <h3 className="mt-4 text-lg font-bold text-slate-900">ยังไม่มีข้อมูลผู้ขาย</h3>
-              <p className="mt-1 text-slate-500">เพิ่มผู้ขายเพื่อเริ่มบันทึกการรับซื้อสินค้า</p>
-            </div>
-          )}
-        </div>
+                  </>
+                )}
+              </li>
+            ))}
+          </ul>
+          {filteredSuppliers.length === 0 && <p className="py-8 text-center text-sm">{initialSuppliers.length ? "ไม่พบผู้ขายที่ค้นหา" : "ยังไม่มีผู้ขาย กดเพิ่มเพื่อเริ่มต้น"}</p>}
+          <p className="mt-4 text-xs leading-relaxed">เลือก “ผูกสินค้า” เพื่อกำหนดสินค้าของแต่ละโรงงาน</p>
+        </main>
       </div>
-
-      {/* Forms */}
-      {showCreateForm && (
-        <SupplierForm
-          defaultCode={nextSupplierCode}
-          returnHref="/settings/suppliers"
-        />
-      )}
-      {editingSupplier && (
-        <SupplierForm
-          initialSupplier={editingSupplier}
-          returnHref="/settings/suppliers"
-        />
-      )}
-    </SettingsShell>
+      {createParam !== undefined && <SupplierForm defaultCode={nextSupplierCode} returnHref="/settings/suppliers" />}
+      {editingSupplier && <SupplierForm initialSupplier={editingSupplier} returnHref="/settings/suppliers" />}
+      {linkingSupplier && <SupplierProductsDialog key={linkingSupplier.id} supplier={linkingSupplier} products={products} linkedProductIds={linkedProductIds} onClose={closeProducts} onSaved={(text) => { setMessage(text); closeProducts(); router.refresh(); }} />}
+    </AppSidebarLayout>
   );
 }

@@ -5,6 +5,7 @@ import { requireAppRole } from "@/lib/auth/authorization";
 import { getSupabaseAdmin } from "@/lib/supabase/admin";
 import { getStockReceiptDetail, getStockDashboardData, type StockReceiptDetail, type StockProductOption, type StockSupplierOption } from "@/lib/stock/admin";
 import { createActionClient } from "@/lib/supabase/action";
+import { isStockReceiptItem, type StockReceiptItemInput } from "@/lib/stock/receipt-items";
 
 export async function fetchStockModalDataAction(): Promise<{
   products: StockProductOption[];
@@ -22,12 +23,7 @@ import type { Json } from "@/types/database";
 const STOCK_RECEIPT_IMAGES_BUCKET = "stock-receipts";
 
 type ReceiveStockField = "productId" | "totalQuantity";
-type ReceiveStockItemInput = {
-  productId: string;
-  quantityReceived: number;
-  unit: string;
-  unitCost: number;
-};
+type ReceiveStockItemInput = StockReceiptItemInput;
 
 export type ReceiveStockActionState = {
   fieldErrors: Partial<Record<ReceiveStockField, string>>;
@@ -104,6 +100,22 @@ export async function receiveStockAction(
     }
   }
 
+  if (!Array.isArray(items) || items.length === 0 || !items.every(isStockReceiptItem)) {
+    return { fieldErrors: {}, message: "กรุณาเลือกรายการสินค้าและระบุจำนวนก่อนบันทึก", status: "error" };
+  }
+  const supplierId = getText(formData, "supplierId") || null;
+  const admin = getSupabaseAdmin();
+  if (supplierId) {
+    const { data: links, error: linksError } = await admin.from("supplier_products")
+      .select("product_id, suppliers!inner(is_active)")
+      .eq("organization_id", session.organizationId).eq("supplier_id", supplierId)
+      .eq("suppliers.is_active", true);
+    const allowed = new Set((links ?? []).map((link) => link.product_id));
+    if (linksError || items.some((item) => !item || !allowed.has(item.productId))) {
+      return { fieldErrors: {}, message: "มีสินค้าที่ยังไม่ได้ผูกกับผู้ขายนี้ กรุณาตรวจสอบการผูกสินค้า", status: "error" };
+    }
+  }
+
   const receivedAtInput = getText(formData, "receivedAt");
   const receivedAt = receivedAtInput ? new Date(receivedAtInput) : new Date();
   if (Number.isNaN(receivedAt.getTime())) {
@@ -112,8 +124,6 @@ export async function receiveStockAction(
 
   const receiptNumberInput = getText(formData, "receiptNumber");
   let receiptNumber = receiptNumberInput;
-
-  const admin = getSupabaseAdmin();
 
   if (!receiptNumber) {
     const { data: generatedNumber, error: generateError } = await admin.rpc("generate_receipt_number", {
@@ -129,18 +139,9 @@ export async function receiveStockAction(
     receiptNumber = generatedNumber;
   }
 
-  const supplierId = getText(formData, "supplierId") || null;
   const supplierName = getText(formData, "supplierName") || "ผู้ขาย";
   const notes = getText(formData, "notes");
   const imageFile = formData.get("receiptImage") as File | null;
-
-  if (items.length === 0) {
-    return {
-      fieldErrors: {},
-      message: "กรุณาเลือกรายการสินค้าและระบุจำนวนก่อนบันทึก",
-      status: "error",
-    };
-  }
 
   let receiptUrl: string | null = null;
 
@@ -327,6 +328,7 @@ export async function updateStockReceiptAction(
     quantityReceived: number;
     unit: string;
     unitCost: number;
+    isBonus: boolean;
   }> = [];
 
   let itemIndex = 0;
@@ -335,10 +337,14 @@ export async function updateStockReceiptAction(
     const quantityReceived = getNumber(formData, `items[${itemIndex}].quantityReceived`);
     const unit = getText(formData, `items[${itemIndex}].unit`);
     const unitCost = getNumber(formData, `items[${itemIndex}].unitCost`);
+    const isBonusText = getText(formData, `items[${itemIndex}].isBonus`);
+    const isBonus = isBonusText === "true";
 
     if (!productId) break;
 
-    if (quantityReceived <= 0 || !unit || unitCost < 0) {
+    if (isBonus && quantityReceived === 0) { itemIndex++; continue; }
+    if ((isBonusText && isBonusText !== "true" && isBonusText !== "false")
+      || !isStockReceiptItem({ productId, quantityReceived, unit, unitCost, isBonus })) {
       return {
         status: "error",
         message: "Please enter valid item values. Quantity must be greater than 0 and cost cannot be negative.",
@@ -346,7 +352,7 @@ export async function updateStockReceiptAction(
       };
     }
 
-    items.push({ productId, quantityReceived, unit, unitCost });
+    items.push({ productId, quantityReceived, unit, unitCost, isBonus });
     itemIndex++;
   }
 

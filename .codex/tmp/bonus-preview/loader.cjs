@@ -1,0 +1,1 @@
+module.exports=s=>require("C:\\Users\\Riew\\Desktop\\ty-noodle-main\\node_modules\\typescript\\lib\\typescript.js").transpileModule(s,{compilerOptions:{module:99,target:7,jsx:4,esModuleInterop:true}}).outputText;

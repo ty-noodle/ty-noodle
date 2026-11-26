@@ -40,6 +40,9 @@ export function PackingListPrintButton({
   hideSaveOnDesktop = false,
   documentTitle = "ใบจัดของ",
   printButtonText = "พิมพ์ใบจัดของ",
+  targetSelector = ".packing-sheet",
+  hidePrintButton = false,
+  saveButtonClassName,
 }: {
   unassignedStores?: string[];
   dateLabel?: string;
@@ -47,6 +50,9 @@ export function PackingListPrintButton({
   hideSaveOnDesktop?: boolean;
   documentTitle?: string;
   printButtonText?: string;
+  targetSelector?: string;
+  hidePrintButton?: boolean;
+  saveButtonClassName?: string;
 }) {
   const [isPrinting, setIsPrinting] = useState(false);
   const [isCapturing, setIsCapturing] = useState(false);
@@ -134,7 +140,7 @@ export function PackingListPrintButton({
 
     try {
       const htmlToImage = await import("html-to-image");
-      const targets = Array.from(document.querySelectorAll<HTMLElement>(".packing-sheet"));
+      const targets = Array.from(document.querySelectorAll<HTMLElement>(targetSelector));
 
       if (targets.length === 0) {
         throw new Error("ไม่พบหน้าสำหรับสร้างตัวอย่างเอกสาร");
@@ -253,7 +259,7 @@ export function PackingListPrintButton({
         </span>
       ) : null}
 
-      <button
+      {!hidePrintButton && <button
         type="button"
         onClick={() => handleOpenPreview("print")}
         disabled={isPrinting || isCapturing}
@@ -262,13 +268,13 @@ export function PackingListPrintButton({
       >
         {isCapturing ? <Loader2 className="h-4 w-4 animate-spin" /> : <Printer className="h-4 w-4" />}
         {isCapturing ? "กำลังสร้างตัวอย่าง..." : printButtonText}
-      </button>
+      </button>}
 
       <button
         type="button"
         onClick={() => handleOpenPreview("save")}
         disabled={isPrinting || isCapturing}
-        className={`${hideSaveOnDesktop ? "flex md:hidden" : "flex"} items-center gap-1.5 rounded-lg bg-emerald-600 px-3.5 py-1.5 text-[13px] font-bold text-white shadow-sm transition hover:bg-emerald-500 disabled:cursor-not-allowed disabled:opacity-70`}
+        className={saveButtonClassName ?? `${hideSaveOnDesktop ? "flex md:hidden" : "flex"} items-center gap-1.5 rounded-lg bg-emerald-600 px-3.5 py-1.5 text-[13px] font-bold text-white shadow-sm transition hover:bg-emerald-500 disabled:cursor-not-allowed disabled:opacity-70`}
         style={{ fontFamily: 'var(--font-sukhumvit), "Sukhumvit Set", "Noto Sans Thai", sans-serif' }}
       >
         {isCapturing ? <Loader2 className="h-4 w-4 animate-spin" /> : <Download className="h-4 w-4" />}
@@ -277,7 +283,7 @@ export function PackingListPrintButton({
 
       {showPreview &&
         createPortal(
-          <div className="fixed inset-0 z-[500] flex flex-col bg-[#0a0c10] animate-in fade-in duration-300">
+          <div className="fixed inset-0 z-[1500] flex flex-col bg-[#0a0c10] animate-in fade-in duration-300">
             <div className="sticky top-0 z-50 flex shrink-0 items-center justify-between border-b border-white/5 bg-[#12151c]/85 px-4 py-3 backdrop-blur-xl sm:px-8 sm:py-5">
               <div className="flex items-center gap-4">
                 <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-[#003366] text-white shadow-[0_0_20px_rgba(0,51,102,0.4)] sm:h-12 sm:w-12">
@@ -294,14 +300,14 @@ export function PackingListPrintButton({
               <div className="flex items-center gap-2 sm:gap-4">
                 {!isCapturing && previewImages.length > 0 ? (
                   <>
-                    <button
+                    {!hidePrintButton && <button
                       type="button"
                       onClick={handlePrintFromPreview}
                       className="hidden items-center gap-2.5 rounded-xl bg-[#1e3a5f] px-5 py-2.5 text-sm font-black text-white shadow-[0_8px_20px_rgba(30,58,95,0.3)] transition hover:bg-[#152943] active:scale-95 sm:flex"
                     >
                       <Printer className="h-4.5 w-4.5" strokeWidth={3} />
                       พิมพ์
-                    </button>
+                    </button>}
                     <button
                       type="button"
                       onClick={downloadAll}

@@ -861,6 +861,7 @@ export type Database = {
         Row: {
           created_at: string
           id: string
+          is_bonus: boolean
           organization_id: string
           product_id: string
           quantity_received: number
@@ -873,6 +874,7 @@ export type Database = {
         Insert: {
           created_at?: string
           id?: string
+          is_bonus?: boolean
           organization_id: string
           product_id: string
           quantity_received: number
@@ -885,6 +887,7 @@ export type Database = {
         Update: {
           created_at?: string
           id?: string
+          is_bonus?: boolean
           organization_id?: string
           product_id?: string
           quantity_received?: number
@@ -1824,6 +1827,46 @@ export type Database = {
           },
         ]
       }
+      supplier_products: {
+        Row: {
+          organization_id: string
+          product_id: string
+          supplier_id: string
+        }
+        Insert: {
+          organization_id: string
+          product_id: string
+          supplier_id: string
+        }
+        Update: {
+          organization_id?: string
+          product_id?: string
+          supplier_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "supplier_products_organization_id_fkey"
+            columns: ["organization_id"]
+            isOneToOne: false
+            referencedRelation: "organizations"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "supplier_products_product_id_organization_id_fkey"
+            columns: ["product_id", "organization_id"]
+            isOneToOne: false
+            referencedRelation: "products"
+            referencedColumns: ["id", "organization_id"]
+          },
+          {
+            foreignKeyName: "supplier_products_supplier_id_organization_id_fkey"
+            columns: ["supplier_id", "organization_id"]
+            isOneToOne: false
+            referencedRelation: "suppliers"
+            referencedColumns: ["id", "organization_id"]
+          },
+        ]
+      }
       suppliers: {
         Row: {
           address: string | null
@@ -2270,6 +2313,14 @@ export type Database = {
         }[]
       }
       revoke_app_session: { Args: { p_session_id: string }; Returns: undefined }
+      set_supplier_products: {
+        Args: {
+          p_organization_id: string
+          p_product_ids: string[]
+          p_supplier_id: string
+        }
+        Returns: undefined
+      }
       sync_order_delivery_note_atomic: {
         Args: {
           p_loss_by_item?: Json

@@ -1,0 +1,1 @@
+import React from "react"; export default function Image({fill,unoptimized,priority,loading,...props}){return <img {...props} loading="eager" />}

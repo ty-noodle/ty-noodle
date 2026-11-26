@@ -5,6 +5,7 @@ import { FactoryOrderSheetLayout } from "@/components/print/factory-order-sheet-
 import { MobilePinchZoom } from "@/components/print/mobile-pinch-zoom";
 import { requireAnyRole } from "@/lib/auth/authorization";
 import { getVehicleProductSummaryData, VehicleSummaryProduct } from "@/lib/orders/vehicle-product-summary";
+import { getSupabaseAdmin } from "@/lib/supabase/admin";
 
 export const metadata = { title: "พิมพ์ใบสั่งของ (โรงงานอนามัย)" };
 
@@ -13,6 +14,7 @@ type Props = {
     date?: string;
     endDate?: string;
     autoprint?: string;
+    showPrices?: string;
   }>;
 };
 
@@ -30,6 +32,7 @@ async function FactoryOrderSheetPage({ searchParams }: Props) {
   const date = params.date ?? new Date().toLocaleDateString("sv-SE", { timeZone: "Asia/Bangkok" });
   const endDate = params.endDate ?? date;
   const autoprint = params.autoprint === "1";
+  const showPrices = params.showPrices === "1";
 
   // Fetch full vehicle summary data
   const summaryData = await getVehicleProductSummaryData(session.organizationId, date, endDate);
@@ -67,6 +70,16 @@ async function FactoryOrderSheetPage({ searchParams }: Props) {
   };
 
   const hasData = filteredSummaryData.products.length > 0;
+  let costs: Record<string, number> | undefined;
+  if (showPrices && hasData) {
+    const { data: products, error } = await getSupabaseAdmin()
+      .from("products")
+      .select("id, cost_price")
+      .eq("organization_id", session.organizationId)
+      .in("id", filteredProducts.map((product) => product.id));
+    if (error) throw new Error("โหลดราคาต้นทุนสินค้าไม่สำเร็จ กรุณาลองใหม่");
+    costs = Object.fromEntries((products ?? []).map((product) => [product.id, product.cost_price]));
+  }
 
   return (
     <>
@@ -173,7 +186,7 @@ async function FactoryOrderSheetPage({ searchParams }: Props) {
       ) : (
         <div className="vehicle-summary-page">
           <MobilePinchZoom className="packing-print-container">
-            <FactoryOrderSheetLayout data={filteredSummaryData} />
+            <FactoryOrderSheetLayout data={filteredSummaryData} costs={costs} />
           </MobilePinchZoom>
         </div>
       )}

@@ -10,6 +10,23 @@ export type SupplierActionState = {
   fieldErrors?: Record<string, string[]>;
 };
 
+export async function saveSupplierProductsAction(supplierId: string, productIds: string[]): Promise<SupplierActionState> {
+  const session = await requireAppRole("admin");
+  const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+  if (typeof supplierId !== "string" || !uuid.test(supplierId) || !Array.isArray(productIds)
+    || productIds.some((id) => typeof id !== "string" || !uuid.test(id))) {
+    return { status: "error", message: "ข้อมูลสินค้าที่เลือกไม่ถูกต้อง" };
+  }
+  const { error } = await getSupabaseAdmin().rpc("set_supplier_products", {
+    p_organization_id: session.organizationId,
+    p_supplier_id: supplierId,
+    p_product_ids: [...new Set(productIds)],
+  });
+  if (error) return { status: "error", message: "บันทึกการผูกสินค้าไม่สำเร็จ กรุณาลองใหม่" };
+  for (const path of ["/settings/suppliers", "/stock", "/stock/history", "/settings/stock", "/dashboard"]) revalidatePath(path);
+  return { status: "success", message: "บันทึกสินค้าของผู้ขายเรียบร้อยแล้ว" };
+}
+
 export async function createSupplierAction(
   prevState: SupplierActionState,
   formData: FormData

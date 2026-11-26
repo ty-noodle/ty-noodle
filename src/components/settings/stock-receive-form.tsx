@@ -2,25 +2,7 @@
 
 import Image from "next/image";
 import { useRouter } from "next/navigation";
-import {
-  Check,
-  ChevronLeft,
-  Loader2,
-  Package2,
-  Plus,
-  Minus,
-  Save,
-  Search,
-  X,
-  Factory,
-  Calendar,
-  ChevronRight,
-  Camera,
-  ImagePlus,
-  Trash2,
-  AlertCircle,
-  Sparkles,
-} from "lucide-react";
+import { Calendar, Camera, Check, ChevronLeft, ChevronRight, Factory, ImagePlus, Loader2, Package2, Search, Trash2, X } from "lucide-react";
 import {
   useActionState,
   useDeferredValue,
@@ -34,6 +16,8 @@ import {
 import { receiveStockAction } from "@/app/(workspace)/settings/stock/actions";
 import type { ReceiveStockActionState } from "@/app/(workspace)/settings/stock/actions";
 import type { StockProductOption, StockSupplierOption } from "@/lib/stock/admin";
+import { buildStockReceiptItems, getReceiptAmounts, type StockReceiptDraft } from "@/lib/stock/receipt-items";
+import { StockReceiptItemFields } from "@/components/settings/stock-receipt-item-fields";
 import { ThaiDatePicker } from "@/components/ui/thai-date-picker";
 
 type StockReceiveFormProps = {
@@ -63,32 +47,42 @@ export function StockReceiveForm({
 
   // Flow: 1: Info (Supplier/Date), 2: Products (Search/Select), 3: Photo & Submit
   const [step, setStep] = useState<1 | 2 | 3>(1);
-  const [selections, setSelections] = useState<Record<string, Record<string, string>>>({});
+  const [selections, setSelections] = useState<Record<string, StockReceiptDraft>>({});
   const [supplierId, setSupplierId] = useState("");
   const [supplierName, setSupplierName] = useState("");
-  const [receiveDate, setReceiveDate] = useState(new Date().toISOString().split("T")[0]);
+  const [receiveDate, setReceiveDate] = useState(() => new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Bangkok" }).format(new Date()));
   const [searchQuery, setSearchQuery] = useState("");
   const [selectedCategory, setSelectedCategory] = useState<string>("all");
   const [receiptImage, setReceiptImage] = useState<File | null>(null);
   const [imagePreview, setImagePreview] = useState<string | null>(null);
   const [isSupplierDrawerOpen, setIsSupplierDrawerOpen] = useState(false);
+  const [draftSupplierId, setDraftSupplierId] = useState("");
+  const [supplierQuery, setSupplierQuery] = useState("");
+  const [notes, setNotes] = useState("");
+  const panelRef = useRef<HTMLElement>(null);
+  const supplierSearchRef = useRef<HTMLInputElement>(null);
+  const supplierButtonRef = useRef<HTMLButtonElement>(null);
   const [validationError, setValidationError] = useState<string | null>(null);
   const [successMessage, setSuccessMessage] = useState<string | null>(null);
   
   const cameraInputRef = useRef<HTMLInputElement>(null);
   const galleryInputRef = useRef<HTMLInputElement>(null);
   const deferredQuery = useDeferredValue(searchQuery);
+  const supplierProducts = useMemo(() => {
+    const ids = new Set(suppliers.find((supplier) => supplier.id === supplierId)?.productIds ?? []);
+    return products.filter((product) => product.isActive && ids.has(product.id));
+  }, [products, suppliers, supplierId]);
 
   const categories = useMemo(() => {
     const cats = new Set<string>();
-    products.forEach(p => {
+    supplierProducts.forEach(p => {
       if (p.categoryName) cats.add(p.categoryName);
     });
     return Array.from(cats).sort();
-  }, [products]);
+  }, [supplierProducts]);
 
   const filteredProducts = useMemo(() => {
-    let result = products;
+    let result = supplierProducts;
     
     // Category Filter
     if (selectedCategory !== "all") {
@@ -105,7 +99,7 @@ export function StockReceiveForm({
     }
     
     return result;
-  }, [deferredQuery, products, selectedCategory]);
+  }, [deferredQuery, supplierProducts, selectedCategory]);
 
   const toggleProduct = (productId: string) => {
     setSelections(prev => {
@@ -114,24 +108,13 @@ export function StockReceiveForm({
         delete next[productId];
         return next;
       }
-      // Initialize with default sale unit if possible
-      const p = products.find(prod => prod.id === productId);
-      const defaultUnitId = p?.saleUnits.find(u => u.isDefault)?.id || p?.saleUnits[0]?.id;
-      return { 
-        ...prev, 
-        [productId]: defaultUnitId ? { [defaultUnitId]: "" } : {} 
-      };
+      const product = products.find((item) => item.id === productId);
+      return { ...prev, [productId]: { quantity: "", bonusQuantity: "", unitCost: (product?.costPrice ?? 0).toFixed(2) } };
     });
   };
 
-  const updateQty = (productId: string, unitId: string, value: string) => {
-    setSelections(prev => ({
-      ...prev,
-      [productId]: {
-        ...(prev[productId] || {}),
-        [unitId]: value
-      }
-    }));
+  const updateDraft = (productId: string, field: keyof StockReceiptDraft, value: string) => {
+    setSelections((previous) => ({ ...previous, [productId]: { ...previous[productId], [field]: value } }));
   };
 
   const selectedCount = Object.keys(selections).length;
@@ -181,6 +164,7 @@ export function StockReceiveForm({
   }, [actionState.message, actionState.status]);
 
   const handleClose = () => {
+    if (isPending) return;
     setIsClosing(true);
     setTimeout(() => {
       if (onClose) onClose();
@@ -189,6 +173,7 @@ export function StockReceiveForm({
   };
 
   const onSubmit = () => {
+    if (isPending || isClosing) return;
     setValidationError(null);
     setSuccessMessage(null);
 
@@ -196,24 +181,15 @@ export function StockReceiveForm({
     formData.append("supplierId", supplierId);
     formData.append("supplierName", supplierName);
     formData.append("receivedAt", receiveDate);
-    formData.append("notes", ""); // Notes removed as per request
+    formData.append("notes", notes);
     
     if (receiptImage) {
       formData.append("receiptImage", receiptImage);
     }
 
-    const items = Object.entries(selections).flatMap(([pid, units]) => {
-      const p = products.find(prod => prod.id === pid);
-      return Object.entries(units).map(([uid, qty]) => {
-        const unit = p?.saleUnits.find(u => u.id === uid);
-        return {
-          productId: pid,
-          quantityReceived: Number(qty) || 0,
-          unit: unit?.label || p?.unit || "หน่วย",
-          unitCost: unit?.effectiveCostPrice || 0,
-        };
-      });
-    }).filter(item => item.quantityReceived > 0);
+    let items;
+    try { items = buildStockReceiptItems(supplierProducts, selections); }
+    catch (error) { showAlert(error instanceof Error ? error.message : "ข้อมูลสินค้าไม่ถูกต้อง"); return; }
 
     formData.append("itemsJson", JSON.stringify(items));
     
@@ -225,7 +201,7 @@ export function StockReceiveForm({
   const nextStep = () => {
     if (step === 1) {
       if (!supplierId) {
-        setIsSupplierDrawerOpen(true);
+        openSupplierDrawer();
         return;
       }
       setStep(2);
@@ -238,530 +214,143 @@ export function StockReceiveForm({
         return;
       }
 
-      // Check if all selected products have at least one unit with quantity > 0
-      const missingQty = Object.entries(selections).some(([, units]) => {
-        return !Object.values(units).some(qty => Number(qty) > 0);
-      });
-
-      if (missingQty) {
-        showAlert("กรุณาระบุจำนวนสินค้าให้ครบถ้วน");
-        return;
-      }
+      try { buildStockReceiptItems(supplierProducts, selections); }
+      catch (error) { showAlert(error instanceof Error ? error.message : "ข้อมูลสินค้าไม่ถูกต้อง"); return; }
 
       setStep(3);
     }
   };
 
-  const prevStep = () => {
-    setStep((prev) => (prev - 1) as 1 | 2);
+  const openSupplierDrawer = () => {
+    setDraftSupplierId(supplierId);
+    setSupplierQuery("");
+    setIsSupplierDrawerOpen(true);
+  };
+
+  const selectedProducts = supplierProducts.filter((product) => selections[product.id]);
+  const amounts = selectedProducts.map((product) => {
+    const draft = selections[product.id];
+    try { return getReceiptAmounts(Number(draft.quantity), Number(draft.bonusQuantity), Number(draft.unitCost)); }
+    catch { return null; }
+  });
+  const total = Math.round(amounts.reduce((sum, amount) => sum + (amount?.total ?? 0), 0) * 100) / 100;
+  const money = (value: number) => value.toLocaleString("th-TH", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  const quantity = (value: number) => value.toLocaleString("th-TH", { maximumFractionDigits: 3 });
+  const unitLabel = (unit: string) => unit === "kg" ? "กก." : unit;
+  const dateLabel = new Intl.DateTimeFormat("th-TH", { day: "numeric", month: "short", year: "numeric", timeZone: "Asia/Bangkok" }).format(new Date(`${receiveDate}T00:00:00+07:00`));
+  const primaryClass = "flex min-h-11 items-center justify-center gap-2 rounded-md bg-[#003366] px-4 text-[16px] font-bold text-white disabled:opacity-50";
+
+  useEffect(() => {
+    const previousFocus = document.activeElement as HTMLElement | null;
+    const previousOverflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    panelRef.current?.focus();
+    return () => { document.body.style.overflow = previousOverflow; previousFocus?.focus(); };
+  }, []);
+
+  useEffect(() => {
+    if (isSupplierDrawerOpen) supplierSearchRef.current?.focus();
+    else supplierButtonRef.current?.focus();
+  }, [isSupplierDrawerOpen]);
+
+  const handleKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {
+    if (event.defaultPrevented || (event.target instanceof Node && !panelRef.current?.contains(event.target) && !isSupplierDrawerOpen)) return;
+    if (event.key === "Escape" && panelRef.current?.querySelector('[aria-controls="receive-date-dialog"][aria-expanded="true"]')) return;
+    if (event.key === "Escape") {
+      event.preventDefault();
+      if (isSupplierDrawerOpen) setIsSupplierDrawerOpen(false);
+      else handleClose();
+    }
+    if (event.key === "Tab") {
+      const scope = isSupplierDrawerOpen ? document.getElementById("receipt-supplier-picker") : panelRef.current;
+      const controls = Array.from(scope?.querySelectorAll<HTMLElement>('button:not(:disabled), input:not(:disabled):not([type="hidden"]), textarea:not(:disabled), [tabindex="0"]') ?? []);
+      const first = controls[0];
+      const last = controls.at(-1);
+      if (event.shiftKey && (document.activeElement === first || document.activeElement === scope)) { event.preventDefault(); last?.focus(); }
+      else if (!event.shiftKey && (document.activeElement === last || document.activeElement === scope)) { event.preventDefault(); first?.focus(); }
+    }
   };
 
   return (
-    <div className={`fixed inset-0 z-[100] flex items-center justify-center bg-slate-950/60 p-0 md:p-4 ${
-      isClosing ? "animate-fade-out" : "animate-fade-in"
-    }`}>
+    <div className="fixed inset-0 z-[100] flex items-end justify-center bg-black/40 text-[14px] font-normal leading-[1.4] text-[#111] md:items-center md:p-6" onKeyDown={handleKeyDown}>
+      <button type="button" aria-label="ปิดรับสินค้าเข้าคลัง" tabIndex={-1} className="absolute inset-0" onClick={handleClose} disabled={isPending} />
+      <section ref={panelRef} tabIndex={-1} role="dialog" aria-modal="true" aria-labelledby="stock-receive-title" aria-busy={isPending} inert={isSupplierDrawerOpen} className={`relative flex w-full flex-col overflow-hidden bg-white outline-none md:max-w-[720px] md:rounded-lg ${step === 1 ? "max-h-[90dvh] rounded-t-xl" : "h-dvh md:h-[min(900px,94dvh)]"} ${isClosing ? "opacity-70" : ""}`}>
+        <header className="flex h-[50px] shrink-0 items-center gap-2 bg-[#003366] px-3 text-white">
+          {step > 1 && <button type="button" aria-label="ย้อนกลับ" disabled={isPending} onClick={() => setStep(step === 3 ? 2 : 1)} className="flex size-11 shrink-0 items-center justify-center"><ChevronLeft size={24} /></button>}
+          <h2 id="stock-receive-title" className="flex-1 text-[22px] font-bold text-white">รับสินค้าเข้าคลัง</h2>
+          <button type="button" aria-label="ปิดหน้าต่าง" onClick={handleClose} disabled={isPending} className="flex size-11 shrink-0 items-center justify-center"><X size={25} /></button>
+        </header>
+        <nav aria-label="ขั้นตอนรับเข้า" className="mx-4 flex h-11 shrink-0 items-center justify-center gap-5 border-b border-slate-300 text-[16px]">
+          {["ข้อมูล", "เลือกสินค้า", "ตรวจสอบ"].map((label, index) => <span key={label} className="contents">{index > 0 && <span aria-hidden="true">/</span>}<span aria-current={step === index + 1 ? "step" : undefined} className={step === index + 1 ? "font-bold" : ""}>{label}</span></span>)}
+        </nav>
+        {(displayErrorMessage || successMessage) && <p role={displayErrorMessage ? "alert" : "status"} className={`shrink-0 px-4 py-2 text-[14px] ${displayErrorMessage ? "bg-red-50 text-red-800" : "bg-green-50 text-green-900"}`}>{displayErrorMessage || successMessage}</p>}
 
-      <div 
-        onClick={handleClose}
-        className="absolute inset-0" 
-      />
-      <div className={`relative flex h-full w-full max-w-4xl flex-col overflow-hidden overscroll-x-none bg-[#F8FAFC] shadow-[0_40px_120px_rgba(0,0,0,0.4)] md:h-[min(900px,94dvh)] md:max-w-[1180px] md:rounded-[2.8rem] border border-white/40 ${
-        isClosing ? "animate-slide-up-premium" : "animate-slide-down-premium"
-      }`}>
-        
-        {/* Validation Alert Popup */}
-        {displayErrorMessage && (
-          <div className="absolute top-24 left-1/2 -translate-x-1/2 z-[110] w-[calc(100%-3rem)] max-w-md animate-in slide-in-from-top-8 duration-500">
-            <div className="bg-rose-600/90 text-white p-4 rounded-3xl shadow-2xl shadow-rose-600/40 flex items-center gap-4 border border-white/20 backdrop-blur-xl">
-              <div className="h-10 w-10 shrink-0 rounded-2xl bg-white/20 flex items-center justify-center animate-pulse">
-                <AlertCircle className="h-6 w-6" strokeWidth={3} />
-              </div>
-              <p className="font-black text-lg">{displayErrorMessage}</p>
+        {step === 1 && <div className="space-y-3 overflow-y-auto px-4 py-4">
+          <div className="space-y-1 text-[14px] font-semibold"><p id="receive-date-label">วันที่รับเข้า</p><div aria-labelledby="receive-date-label" className="[&_button]:min-h-11 [&_button]:rounded-md [&_button]:shadow-none [&_span]:text-[#111]"><ThaiDatePicker id="receive-date" name="receive-date" value={receiveDate} onChange={setReceiveDate} compact matchFieldHeight /></div></div>
+          <div className="space-y-1 text-[14px] font-semibold"><p id="receive-supplier-label">โรงงาน / ผู้จำหน่าย</p><button ref={supplierButtonRef} type="button" aria-labelledby="receive-supplier-label receive-supplier-value" onClick={openSupplierDrawer} className="flex min-h-11 w-full items-center gap-2 rounded-md border border-slate-300 px-3 text-left text-[16px]"><span id="receive-supplier-value" className="flex-1 truncate">{supplierName || "เลือกโรงงาน / ผู้จำหน่าย"}</span><ChevronRight size={20} /></button></div>
+        </div>}
+
+        {step === 2 && <>
+          <div className="shrink-0 px-4">
+            <div className="flex min-h-11 items-center gap-2 border-b border-slate-300 text-[14px]"><Calendar size={18} className="shrink-0" /><p className="min-w-0 flex-1 truncate font-semibold">{dateLabel} · {supplierName}</p><button type="button" onClick={() => setStep(1)} className="min-h-11 shrink-0 underline underline-offset-4">แก้ไข</button></div>
+            <label className="my-3 flex h-10 items-center gap-2 rounded-md border border-slate-400 px-3"><Search size={20} className="shrink-0" /><input aria-label="ค้นหาสินค้า" placeholder="ค้นหาชื่อสินค้า / รหัส" value={searchQuery} onChange={(event) => setSearchQuery(event.target.value)} className="min-w-0 flex-1 bg-transparent text-[16px] outline-none placeholder:text-[#111]" /></label>
+            <div role="tablist" aria-label="หมวดหมู่สินค้า" className="flex overflow-x-auto whitespace-nowrap [scrollbar-width:none] [&::-webkit-scrollbar]:hidden border-b border-slate-300">
+              {[{ id: "all", name: "ทั้งหมด" }, ...categories.map((name) => ({ id: name, name }))].map((category) => <button key={category.id} type="button" role="tab" aria-selected={selectedCategory === category.id} onClick={() => setSelectedCategory(category.id)} className={`min-h-11 shrink-0 border-b-[3px] px-3 text-[16px] ${selectedCategory === category.id ? "border-[#003366] font-bold" : "border-transparent"}`}>{category.name}</button>)}
             </div>
           </div>
-        )}
-
-        {successMessage && (
-          <div className="absolute top-24 left-1/2 z-[110] w-[calc(100%-3rem)] max-w-md -translate-x-1/2 animate-in slide-in-from-top-8 duration-500">
-            <div className="flex items-center gap-4 rounded-3xl border border-white/20 bg-emerald-600/90 p-4 text-white shadow-2xl shadow-emerald-600/40 backdrop-blur-xl">
-              <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl bg-white/20">
-                <Check className="h-6 w-6" strokeWidth={3} />
-              </div>
-              <p className="text-lg font-black">{successMessage}</p>
-            </div>
+          <div className="min-h-0 flex-1 overflow-y-auto py-3 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+            {filteredProducts.map((product) => <div key={product.id} className={selections[product.id] ? "bg-[#eaf4ff]" : "mx-4 border-b border-slate-300"}>
+              <label className={`flex min-h-[62px] cursor-pointer items-center gap-3 py-2 ${selections[product.id] ? "px-4" : ""}`}>
+                <input type="checkbox" aria-label={`เลือก ${product.name}`} checked={!!selections[product.id]} onChange={() => toggleProduct(product.id)} className="size-5 shrink-0 accent-[#003366]" />
+                {product.imageUrl ? <Image src={product.imageUrl} alt="" width={44} height={48} className="h-12 w-11 shrink-0 object-contain" /> : <Package2 size={40} className="shrink-0" />}
+                <span className="min-w-0"><span className="block text-[18px] font-bold">{product.name}</span><span className="block text-[14px]">{product.sku} · คงเหลือ {quantity(product.onHandQuantity)} {unitLabel(product.unit)}</span></span>
+              </label>
+              {selections[product.id] && <StockReceiptItemFields value={selections[product.id]} unit={product.unit} onChange={(field, value) => updateDraft(product.id, field, value)} />}
+            </div>)}
+            {filteredProducts.length === 0 && <p className="px-4 py-8 text-center text-[14px]">{supplierProducts.length === 0 ? "ยังไม่มีสินค้าผูกกับโรงงานนี้ กรุณาผูกสินค้าในหน้าจัดการผู้ขาย" : "ไม่พบสินค้าที่ค้นหา"}</p>}
           </div>
-        )}
+        </>}
 
-        {/* Modern Glass Header */}
-        <div className="shrink-0 bg-white/80 backdrop-blur-md px-6 py-6 border-b border-slate-200/60 sticky top-0 z-10">
-          <div className="flex items-center justify-between">
-            <div className="flex items-center gap-4">
-              <div className="relative">
-                <div className="absolute -inset-2 bg-[#003366]/5 rounded-full blur-xl animate-pulse" />
-                <h2 className="relative text-2xl font-black text-[#003366] tracking-tight">รับสินค้าเข้าคลัง</h2>
-                <p className="relative text-[10px] font-black text-[#003366]/40 tracking-[0.2em] uppercase mt-0.5">
-                  {step === 1 && "Step 1: Information"}
-                  {step === 2 && `Step 2: Selection (${selectedCount})`}
-                  {step === 3 && "Step 3: Confirmation"}
-                </p>
-              </div>
-            </div>
-            
-            <button
-              type="button"
-              onClick={handleClose}
-              className="group relative h-12 w-12 flex items-center justify-center rounded-2xl bg-rose-900 text-white active:scale-90 transition-all shadow-lg shadow-rose-900/20 overflow-hidden"
-            >
-              <div className="absolute inset-0 bg-white/10 opacity-0 group-hover:opacity-100 transition-opacity" />
-              <X className="h-6 w-6 relative z-10" strokeWidth={3} />
-            </button>
+        {step === 3 && <div inert={isPending} className="min-h-0 flex-1 space-y-4 overflow-y-auto px-4 pb-5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+          <div className="relative space-y-2 border-b border-slate-300 py-3 pr-12 text-[14px]">
+            <p className="flex items-center gap-3"><Calendar size={20} /><strong>วันที่รับเข้า</strong><span>{dateLabel}</span></p>
+            <p className="flex items-start gap-3"><Factory size={20} className="shrink-0" /><strong className="shrink-0">โรงงาน</strong><span>{supplierName}</span></p>
+            <button type="button" onClick={() => setStep(1)} className="absolute right-0 top-1 min-h-11 underline underline-offset-4">แก้ไข</button>
           </div>
-        </div>
-
-        <div className="relative flex flex-1 flex-col overflow-x-hidden overflow-y-auto no-scrollbar">
-          {/* Animated Background Blobs */}
-          <div className="absolute top-1/4 -right-20 w-64 h-64 bg-indigo-200/20 rounded-full blur-[80px] animate-drift pointer-events-none" />
-          <div className="absolute bottom-1/4 -left-20 w-80 h-80 bg-rose-200/10 rounded-full blur-[100px] animate-drift [animation-delay:-5s] pointer-events-none" />
-          
-          {step === 1 ? (
-            <div className="p-6 space-y-6 sm:space-y-12 animate-in fade-in slide-in-from-left-12 duration-700 relative z-10 flex-1 flex flex-col">
-              {/* Decorative Floating Background Icons */}
-              <div className="absolute top-20 right-0 -mr-16 opacity-[0.04] pointer-events-none select-none animate-float-slow">
-                <Factory size={400} className="text-[#003366]" strokeWidth={1} />
-              </div>
-
-              <div className="grid gap-6 sm:gap-10">
-                <div className="space-y-3 sm:space-y-5">
-                  <label className="text-xl sm:text-2xl font-black text-slate-950 uppercase tracking-tight flex items-center gap-3">
-                    <Calendar className="h-6 w-6 sm:h-7 sm:w-7 text-[#003366]" /> วันที่รับเข้า
-                  </label>
-                  <div className="relative group scale-105 origin-left">
-                    <div className="absolute -inset-1 bg-[#003366]/5 rounded-[2rem] blur opacity-0 group-hover:opacity-100 transition-opacity" />
-                    <ThaiDatePicker
-                      id="receive-date"
-                      name="receivedAt"
-                      value={receiveDate}
-                      onChange={setReceiveDate}
-                    />
-                  </div>
-                </div>
-
-                <div className="space-y-3 sm:space-y-5">
-                  <label className="text-xl sm:text-2xl font-black text-slate-950 uppercase tracking-tight flex items-center gap-3">
-                    <Factory className="h-6 w-6 sm:h-7 sm:w-7 text-[#003366]" /> ผู้จัดจำหน่าย
-                  </label>
-                  <button
-                    type="button"
-                    onClick={() => setIsSupplierDrawerOpen(true)}
-                    className={`group relative w-full h-24 sm:h-28 px-8 flex items-center justify-between bg-white border-2 transition-all rounded-[2.2rem] shadow-sm hover:shadow-xl hover:shadow-indigo-100/40 active:scale-[0.98] ${
-                      supplierId ? "border-[#003366]/20" : "border-slate-100"
-                    }`}
-                  >
-                    <div className="flex items-center gap-5">
-                      <div className={`h-14 w-14 sm:h-16 sm:w-16 rounded-[1.5rem] flex items-center justify-center transition-all ${
-                        supplierId ? "bg-indigo-50 text-[#003366]" : "bg-slate-50 text-slate-300"
-                      }`}>
-                        <Factory size={32} />
-                      </div>
-                      <span className={`text-2xl sm:text-3xl font-black ${supplierId ? "text-slate-950" : "text-slate-300"}`}>
-                        {supplierName || "กดเลือกผู้ขาย..."}
-                      </span>
-                    </div>
-                    <ChevronRight className={`h-8 w-8 transition-transform group-hover:translate-x-2 ${supplierId ? "text-[#003366]" : "text-slate-200"}`} strokeWidth={4} />
-                  </button>
-                </div>
-                
-                {/* Premium Visual Flair Card - Optimized for space */}
-                <div className="relative overflow-hidden group mt-auto sm:mt-0">
-                  <div className="absolute inset-0 bg-gradient-to-br from-indigo-500/10 via-white/5 to-rose-500/10 animate-drift" />
-                  <div className="relative bg-white/40 backdrop-blur-xl rounded-[2.5rem] p-6 sm:p-10 border border-white/60 shadow-xl shadow-indigo-100/20 flex items-center gap-6 sm:gap-8">
-                    <div className="relative h-16 w-16 sm:h-24 sm:w-24 shrink-0 rounded-[1.5rem] sm:rounded-[2rem] bg-white flex items-center justify-center text-[#003366] shadow-2xl shadow-[#003366]/10 animate-float">
-                      <Sparkles size={32} className="sm:hidden" />
-                      <Sparkles size={48} className="hidden sm:block" />
-                    </div>
-                    <div>
-                      <h4 className="text-xl sm:text-2xl font-black text-slate-950 tracking-tight">ข้อมูลพื้นฐาน</h4>
-                      <p className="text-sm sm:text-lg font-bold text-slate-600 mt-1 leading-tight">
-                        ระบุวันที่และผู้ขายให้ครบถ้วน <br />
-                        ก่อนดำเนินการเลือกสินค้า
-                      </p>
-                    </div>
-                  </div>
-                </div>
-              </div>
-            </div>
-          ) : step === 2 ? (
-            <div className="p-6 space-y-8 animate-in fade-in slide-in-from-right-12 duration-700 md:grid md:grid-cols-[320px_minmax(0,1fr)] md:gap-8 md:space-y-0">
-              <div className="space-y-6 md:sticky md:top-6 md:self-start md:rounded-[2rem] md:border md:border-slate-100 md:bg-white/90 md:p-5 md:shadow-sm">
-              {/* Category Filter */}
-              <div className="flex flex-wrap gap-3 pb-2 px-1">
-                <button
-                  onClick={() => setSelectedCategory("all")}
-                  className={`px-7 py-3 rounded-[1.2rem] text-sm font-black transition-all active:scale-95 ${
-                    selectedCategory === "all"
-                      ? "bg-[#003366] text-white shadow-xl shadow-[#003366]/20"
-                      : "bg-white text-slate-500 border border-slate-100 hover:border-slate-200"
-                  }`}
-                >
-                  ทั้งหมด
-                </button>
-                {categories.map(cat => (
-                  <button
-                    key={cat}
-                    onClick={() => setSelectedCategory(cat)}
-                    className={`px-7 py-3 rounded-[1.2rem] text-sm font-black transition-all active:scale-95 ${
-                      selectedCategory === cat
-                        ? "bg-[#003366] text-white shadow-xl shadow-[#003366]/20"
-                        : "bg-white text-slate-500 border border-slate-100 hover:border-slate-200"
-                  }`}
-                  >
-                    {cat}
-                  </button>
-                ))}
-              </div>
-
-              {/* Search Bar */}
-              <div className="relative group">
-                <div className="absolute -inset-1 bg-gradient-to-r from-[#003366]/10 to-indigo-500/10 rounded-[2rem] blur-md opacity-0 group-focus-within:opacity-100 transition-opacity" />
-                <div className="relative">
-                  <Search className="absolute left-6 top-1/2 -translate-y-1/2 h-6 w-6 text-slate-300 group-focus-within:text-[#003366] transition-colors" />
-                  <input
-                    type="text"
-                    placeholder="ค้นหาสินค้าเพื่อรับเข้า..."
-                    className="w-full h-18 pl-16 pr-8 bg-white border-2 border-slate-100 rounded-[1.8rem] outline-none focus:border-[#003366]/20 transition-all text-xl font-bold shadow-sm"
-                    value={searchQuery}
-                    onChange={(e) => setSearchQuery(e.target.value)}
-                  />
-                </div>
-              </div>
-              </div>
-
-              {/* Product List */}
-              <div className="space-y-4 -mx-2 md:mx-0">
-                {filteredProducts.map((p) => {
-                  const isSelected = !!selections[p.id];
-                  return (
-                    <div
-                      key={p.id}
-                      className={`group relative flex flex-col transition-all duration-500 rounded-[2rem] border overflow-hidden ${
-                        isSelected 
-                          ? "bg-white border-[#003366]/20 shadow-xl shadow-[#003366]/5" 
-                          : "bg-transparent border-transparent hover:bg-white hover:border-slate-100 hover:shadow-lg"
-                      }`}
-                    >
-                      <button
-                        onClick={() => toggleProduct(p.id)}
-                        className="flex w-full items-start gap-5 px-6 py-5 text-left"
-                      >
-                        <div className={`h-8 w-8 shrink-0 flex items-center justify-center rounded-xl border-2 transition-all ${
-                          isSelected ? "bg-[#003366] border-[#003366] text-white shadow-lg shadow-[#003366]/20" : "border-slate-200 text-transparent"
-                        }`}>
-                          <Check className="h-5 w-5" strokeWidth={4} />
-                        </div>
-                        <div className="relative mt-1 h-20 w-20 shrink-0 overflow-hidden rounded-[1.8rem] border border-slate-50 bg-white shadow-inner sm:h-24 sm:w-24">
-                          {p.imageUrl ? (
-                            <Image src={p.imageUrl} alt={p.name} fill className="object-contain" />
-                          ) : (
-                            <Package2 className="m-auto h-10 w-10 text-slate-100" />
-                          )}
-                        </div>
-                        <div className="min-w-0 flex-1 pt-1">
-                          <p className="mb-2 text-[10px] font-black uppercase leading-none tracking-[0.25em] text-[#003366]/30">{p.sku}</p>
-                          <p className="min-h-[2.9rem] break-words text-xl font-black leading-[1.18] tracking-tight text-slate-950 line-clamp-2">{p.name}</p>
-                          <div className="mt-2.5 flex flex-wrap items-center gap-x-4 gap-y-1.5">
-                            <div className="flex items-center gap-2 bg-slate-50 px-3 py-1 rounded-full border border-slate-100">
-                              <div className="h-1.5 w-1.5 rounded-full bg-slate-300" />
-                              <span className="text-xs font-black text-slate-400">สต็อก: <span className="text-slate-700">{p.onHandQuantity} {p.unit}</span></span>
-                            </div>
-                            <div className="flex items-center gap-2 bg-emerald-50 px-3 py-1 rounded-full border border-emerald-100">
-                              <div className="h-1.5 w-1.5 rounded-full bg-emerald-400" />
-                              <span className="text-xs font-black text-emerald-700/60">ต้นทุน: <span className="text-emerald-700">฿{p.costPrice.toLocaleString()}</span></span>
-                            </div>
-                            {isSelected && (
-                              <span className="h-2 w-2 rounded-full bg-[#003366] animate-pulse ml-1" />
-                            )}
-                          </div>
-                        </div>
-                      </button>
-
-                      {isSelected && (
-                        <div className="px-6 pb-8 pt-2 space-y-6 animate-in fade-in slide-in-from-top-4 duration-500 bg-slate-50/30">
-                          <div className="grid gap-5 grid-cols-1 sm:grid-cols-2 lg:grid-cols-3">
-                            {p.saleUnits.map(unit => (
-                              <div key={unit.id} className="group/unit bg-white rounded-[2rem] p-6 border border-slate-100 transition-all hover:border-[#003366]/20 hover:shadow-xl shadow-sm">
-                                <div className="flex justify-between items-center mb-4">
-                                  <label className="text-sm font-black text-slate-400 uppercase tracking-[0.15em]">{unit.label}</label>
-                                  <span className="text-[12px] font-black text-[#003366] bg-indigo-50 px-3 py-1 rounded-xl">฿{unit.effectiveCostPrice}</span>
-                                </div>
-                                <div className="flex items-center gap-4">
-                                  <button 
-                                    onClick={() => updateQty(p.id, unit.id, String(Math.max(0, Number(selections[p.id]?.[unit.id] ?? 0) - 1)))}
-                                    className="h-14 w-14 shrink-0 flex items-center justify-center rounded-2xl bg-slate-50 text-slate-400 hover:bg-slate-100 active:scale-90 transition-all"
-                                  >
-                                    <Minus className="h-7 w-7" strokeWidth={3} />
-                                  </button>
-                                  <input
-                                    type="number"
-                                    inputMode="decimal"
-                                    value={selections[p.id]?.[unit.id] ?? ""}
-                                    onChange={(e) => updateQty(p.id, unit.id, e.target.value)}
-                                    className="w-full h-14 bg-transparent text-center text-3xl font-black text-slate-950 outline-none placeholder:text-slate-100"
-                                    placeholder="0"
-                                  />
-                                  <button 
-                                    onClick={() => updateQty(p.id, unit.id, String(Number(selections[p.id]?.[unit.id] ?? 0) + 1))}
-                                    className="h-14 w-14 shrink-0 flex items-center justify-center rounded-2xl bg-[#003366] text-white shadow-xl shadow-[#003366]/20 hover:scale-105 active:scale-90 transition-all"
-                                  >
-                                    <Plus className="h-7 w-7" strokeWidth={3} />
-                                  </button>
-                                </div>
-                              </div>
-                            ))}
-                          </div>
-                        </div>
-                      )}
-                    </div>
-                  );
-                })}
-              </div>
-            </div>
-          ) : (
-            <div className="p-6 space-y-10 animate-in fade-in slide-in-from-right-12 duration-700">
-              <div className="space-y-5">
-                <label className="text-[11px] font-black text-[#003366]/40 uppercase tracking-[0.3em] pl-2 flex items-center gap-3">
-                  <Camera className="h-4 w-4" /> ถ่ายรูปบิลหรือใบส่งของ
-                </label>
-                
-                <input
-                  type="file"
-                  accept="image/*"
-                  capture="environment"
-                  className="hidden"
-                  ref={cameraInputRef}
-                  onChange={handleImageChange}
-                />
-                <input
-                  type="file"
-                  accept="image/*"
-                  className="hidden"
-                  ref={galleryInputRef}
-                  onChange={handleImageChange}
-                />
-
-                {imagePreview ? (
-                  <div className="relative aspect-video w-full rounded-[2.8rem] overflow-hidden bg-slate-100 border-4 border-white shadow-2xl group">
-                    <Image src={imagePreview} alt="Preview" fill className="object-cover" />
-                    <div className="absolute inset-0 bg-slate-900/40 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center gap-6 backdrop-blur-sm">
-                      <button
-                        type="button"
-                        onClick={() => cameraInputRef.current?.click()}
-                        className="h-18 w-18 rounded-full bg-white text-[#003366] flex items-center justify-center shadow-2xl active:scale-90 transition-all hover:scale-110"
-                      >
-                        <Camera className="h-8 w-8" strokeWidth={2.5} />
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => galleryInputRef.current?.click()}
-                        className="h-18 w-18 rounded-full bg-white text-[#003366] flex items-center justify-center shadow-2xl active:scale-90 transition-all hover:scale-110"
-                      >
-                        <ImagePlus className="h-8 w-8" strokeWidth={2.5} />
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setReceiptImage(null);
-                          setImagePreview(null);
-                        }}
-                        className="h-18 w-18 rounded-full bg-rose-600 text-white flex items-center justify-center shadow-2xl active:scale-90 transition-all hover:scale-110"
-                      >
-                        <Trash2 className="h-8 w-8" strokeWidth={2.5} />
-                      </button>
-                    </div>
-                  </div>
-                ) : (
-                  <div className="grid gap-4 sm:grid-cols-2">
-                    <button
-                      type="button"
-                      onClick={() => cameraInputRef.current?.click()}
-                      className="w-full aspect-video rounded-[2.8rem] border-4 border-dashed border-slate-100 bg-white/60 hover:bg-white hover:border-[#003366]/10 transition-all flex flex-col items-center justify-center gap-6 group relative overflow-hidden shadow-sm"
-                    >
-                      <div className="absolute inset-0 bg-gradient-to-b from-indigo-50/50 to-transparent opacity-0 group-hover:opacity-100 transition-opacity" />
-                      <div className="relative h-24 w-24 rounded-[2rem] bg-slate-50 flex items-center justify-center group-hover:scale-110 group-hover:bg-[#003366]/5 transition-all duration-500">
-                        <Camera className="h-12 w-12 text-slate-300 group-hover:text-[#003366] transition-colors" strokeWidth={1.5} />
-                      </div>
-                      <div className="text-center relative">
-                        <p className="text-2xl font-black text-slate-900">ถ่ายรูปบิล</p>
-                        <p className="text-sm font-bold text-slate-400 mt-2 tracking-wide uppercase">Open Camera</p>
-                      </div>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => galleryInputRef.current?.click()}
-                      className="w-full aspect-video rounded-[2.8rem] border-4 border-dashed border-slate-100 bg-white/60 hover:bg-white hover:border-[#003366]/10 transition-all flex flex-col items-center justify-center gap-6 group relative overflow-hidden shadow-sm"
-                    >
-                      <div className="absolute inset-0 bg-gradient-to-b from-indigo-50/50 to-transparent opacity-0 group-hover:opacity-100 transition-opacity" />
-                      <div className="relative h-24 w-24 rounded-[2rem] bg-slate-50 flex items-center justify-center group-hover:scale-110 group-hover:bg-[#003366]/5 transition-all duration-500">
-                        <ImagePlus className="h-12 w-12 text-slate-300 group-hover:text-[#003366] transition-colors" strokeWidth={1.5} />
-                      </div>
-                      <div className="text-center relative">
-                        <p className="text-2xl font-black text-slate-900">เลือกรูปจากเครื่อง</p>
-                        <p className="text-sm font-bold text-slate-400 mt-2 tracking-wide uppercase">Choose from Device</p>
-                      </div>
-                    </button>
-                  </div>
-                )}
-              </div>
-
-              <div className="relative bg-white rounded-[2.5rem] border border-slate-100 p-8 shadow-xl shadow-slate-200/40 overflow-hidden">
-                <div className="absolute top-0 right-0 p-8 opacity-[0.03] rotate-12">
-                  <Check size={120} className="text-[#003366]" />
-                </div>
-                <h4 className="text-[11px] font-black text-[#003366]/40 uppercase tracking-[0.3em] mb-6">สรุปรายการทั้งหมด</h4>
-                <div className="grid gap-6">
-                  <div className="flex justify-between items-center bg-slate-50/50 p-4 rounded-2xl">
-                    <span className="text-slate-400 font-black text-sm uppercase">วันที่รับเข้า</span>
-                    <span className="font-black text-xl text-[#003366]">
-                      {receiveDate ? (
-                        new Date(receiveDate).toLocaleDateString("th-TH", {
-                          day: "2-digit",
-                          month: "long",
-                          year: "numeric",
-                        })
-                      ) : "-"}
-                    </span>
-                  </div>
-                  <div className="flex justify-between items-center bg-slate-50/50 p-4 rounded-2xl">
-                    <span className="text-slate-400 font-black text-sm uppercase">ผู้จัดจำหน่าย</span>
-                    <span className="font-black text-xl text-[#003366]">{supplierName}</span>
-                  </div>
-                  <div className="flex justify-between items-center bg-[#003366]/5 p-4 rounded-2xl">
-                    <span className="text-slate-400 font-black text-sm uppercase">รายการสินค้า</span>
-                    <span className="font-black text-2xl text-[#003366]">{selectedCount} <span className="text-sm">รายการ</span></span>
-                  </div>
-                </div>
-              </div>
-            </div>
-          )}
-        </div>
-
-        {/* Footer Action */}
-        <div className="shrink-0 p-5 sm:p-8 bg-white border-t border-slate-100 shadow-[0_-20px_60px_rgba(0,0,0,0.03)] flex items-center gap-4">
-          {step > 1 && (
-            <button
-              onClick={prevStep}
-              className="flex-1 h-16 sm:h-20 bg-slate-50 text-slate-500 rounded-[1.5rem] sm:rounded-[2.2rem] font-black text-lg sm:text-2xl flex items-center justify-center gap-3 active:scale-95 transition-all whitespace-nowrap hover:bg-slate-100"
-            >
-              <ChevronLeft className="h-6 w-6 sm:h-8 sm:w-8 shrink-0" strokeWidth={3} />
-              <span>ย้อนกลับ</span>
-            </button>
-          )}
-          
-          {step < 3 ? (
-            <button
-              onClick={nextStep}
-              className="flex-1 h-16 sm:h-20 bg-[#003366] text-white rounded-[1.5rem] sm:rounded-[2.2rem] font-black text-lg sm:text-2xl flex items-center justify-center gap-3 shadow-2xl shadow-[#003366]/30 active:scale-95 transition-all whitespace-nowrap group relative overflow-hidden"
-            >
-              <div className="absolute inset-0 bg-gradient-to-r from-transparent via-white/10 to-transparent -translate-x-full group-hover:animate-[shimmer_2s_infinite] pointer-events-none" />
-              <span>ต่อไป</span>
-              <ChevronRight className="h-6 w-6 sm:h-8 sm:w-8 shrink-0 transition-transform group-hover:translate-x-2" strokeWidth={3} />
-            </button>
-          ) : (
-            <button
-              onClick={onSubmit}
-              disabled={isPending}
-              className="flex-1 h-16 sm:h-20 bg-gradient-to-br from-[#003366] to-[#002244] text-white rounded-[1.5rem] sm:rounded-[2.2rem] font-black text-lg sm:text-2xl flex items-center justify-center gap-3 shadow-2xl shadow-[#003366]/40 disabled:opacity-50 active:scale-95 transition-all whitespace-nowrap group"
-            >
-              {isPending ? (
-                <Loader2 className="h-7 w-7 sm:h-9 sm:w-9 animate-spin" />
-              ) : (
-                <>
-                  <Save className="h-6 w-6 sm:h-8 sm:w-8 shrink-0 group-hover:scale-110 transition-transform" strokeWidth={3} />
-                  <span>บันทึกรับสินค้า</span>
-                </>
-              )}
-            </button>
-          )}
-        </div>
-
-        {/* Supplier Selection Drawer (Bottom Sheet) */}
-        {isSupplierDrawerOpen && (
-          <div className="absolute inset-0 z-50 flex flex-col justify-end bg-slate-950/40 backdrop-blur-[6px] animate-in fade-in duration-500">
-            <div 
-              onClick={() => setIsSupplierDrawerOpen(false)}
-              className="absolute inset-0" 
-            />
-            <div className="relative w-full max-h-[85%] bg-white rounded-t-[3.5rem] shadow-[0_-30px_100px_rgba(0,0,0,0.3)] flex flex-col overflow-hidden animate-in slide-in-from-bottom duration-700">
-              {/* Drag Handle Indicator */}
-              <div className="w-16 h-1.5 bg-slate-100 rounded-full mx-auto mt-4 mb-2" />
-              
-              <div className="shrink-0 p-8 border-b border-slate-50 flex items-center justify-between">
-                <div className="flex items-center gap-4">
-                  <div className="h-14 w-14 rounded-[1.5rem] bg-indigo-50 flex items-center justify-center text-[#003366] shadow-inner">
-                    <Factory size={28} />
-                  </div>
-                  <div>
-                    <h3 className="text-2xl font-black text-[#003366] tracking-tight">เลือกผู้จัดจำหน่าย</h3>
-                    <p className="text-[10px] font-black text-slate-400 uppercase tracking-widest mt-0.5">Select a Supplier</p>
-                  </div>
-                </div>
-                <button
-                  onClick={() => setIsSupplierDrawerOpen(false)}
-                  className="h-12 w-12 rounded-2xl bg-rose-900 text-white flex items-center justify-center active:scale-90 transition-all shadow-xl shadow-rose-900/20"
-                >
-                  <X className="h-6 w-6" strokeWidth={3} />
-                </button>
-              </div>
-
-              <div className="flex-1 overflow-y-auto p-6 space-y-4 no-scrollbar">
-                {suppliers.map(s => {
-                  const isSelected = supplierId === s.id;
-                  return (
-                    <button
-                      key={s.id}
-                      onClick={() => {
-                        setSupplierId(s.id);
-                        setSupplierName(s.name);
-                        setIsSupplierDrawerOpen(false);
-                      }}
-                      className={`group w-full flex items-center justify-between p-6 rounded-[2rem] border-2 transition-all text-left active:scale-[0.98] ${
-                        isSelected 
-                          ? "bg-indigo-50/50 border-[#003366] shadow-xl shadow-[#003366]/5" 
-                          : "bg-white border-slate-50 hover:border-slate-200 hover:shadow-lg"
-                      }`}
-                    >
-                      <div className="flex items-center gap-5">
-                        <div className={`h-14 w-14 rounded-2xl flex items-center justify-center transition-all ${
-                          isSelected ? "bg-white text-[#003366] shadow-lg" : "bg-slate-50 text-slate-300 group-hover:bg-indigo-50 group-hover:text-indigo-400"
-                        }`}>
-                          <Factory size={28} />
-                        </div>
-                        <div>
-                          <p className={`font-black text-xl transition-colors ${isSelected ? "text-slate-900" : "text-slate-600 group-hover:text-slate-900"}`}>{s.name}</p>
-                          <p className="text-xs font-bold text-slate-400 uppercase tracking-widest mt-1">Code: {s.code}</p>
-                        </div>
-                      </div>
-                      <div className={`h-8 w-8 rounded-full border-2 flex items-center justify-center transition-all ${
-                        isSelected ? "bg-[#003366] border-[#003366] shadow-lg" : "border-slate-100 group-hover:border-slate-200"
-                      }`}>
-                        {isSelected && <Check className="h-4 w-4 text-white" strokeWidth={6} />}
-                      </div>
-                    </button>
-                  );
-                })}
-              </div>
-
-              <div className="shrink-0 p-8 bg-slate-50/50 backdrop-blur-sm border-t border-slate-100">
-                <button
-                  onClick={() => setIsSupplierDrawerOpen(false)}
-                  className="w-full h-16 bg-white text-slate-600 border border-slate-200 rounded-[1.8rem] font-black text-lg active:scale-95 transition-all shadow-sm hover:bg-slate-50"
-                >
-                  ยกเลิกรายการ
-                </button>
-              </div>
-            </div>
+          <div className="flex items-center justify-between gap-2"><h3 className="text-[18px] font-bold text-[#111]">ตรวจสอบรายการ</h3><button type="button" onClick={() => setStep(2)} className="min-h-11 text-[14px] underline underline-offset-4">แก้ไขสินค้า</button></div>
+          <table className="w-full table-fixed text-[14px]">
+            <thead className="bg-[#e9eaec]"><tr><th className="rounded-l-md px-2 py-2 text-left">สินค้า / จำนวน</th><th className="w-[112px] rounded-r-md px-2 py-2 text-right">ยอดเงิน</th></tr></thead>
+            <tbody>{selectedProducts.flatMap((product, index) => {
+              const draft = selections[product.id];
+              return [Number(draft.quantity) > 0 && <tr key={`${product.id}-paid`} className="border-b border-slate-300"><td className="py-3 pr-2"><strong className="block text-[16px]">{product.name}</strong><span>ซื้อ {quantity(Number(draft.quantity))} {unitLabel(product.unit)} × {money(Number(draft.unitCost))} บาท</span></td><td className="py-3 text-right align-top text-[16px] font-bold">{money(amounts[index]?.total ?? 0)}</td></tr>, Number(draft.bonusQuantity) > 0 && <tr key={`${product.id}-bonus`} className="border-b border-slate-300"><td className="py-3 pr-2"><strong className="block text-[16px]">{product.name} (แถม)</strong>{quantity(Number(draft.bonusQuantity))} {unitLabel(product.unit)}</td><td className="py-3 text-right align-top text-[16px] font-bold">0.00</td></tr>];
+            })}</tbody>
+          </table>
+          <div className="flex justify-between gap-2 text-[16px] font-bold"><span>ยอดเงินที่จ่าย</span><span>{money(total)} บาท</span></div>
+          <div className="space-y-2 bg-[#f0f1f2] p-3 text-[14px]">{selectedProducts.map((product, index) => <div key={product.id}>{selectedCount > 1 && <strong className="block">{product.name}</strong>}<p>รับเข้าสต็อก {quantity(amounts[index]?.receivedQuantity ?? 0)} {unitLabel(product.unit)}</p><p>ต้นทุนเฉลี่ยรวมแถม {money(amounts[index]?.averageCost ?? 0)} บาท/{unitLabel(product.unit)} (แสดงประกอบ)</p></div>)}</div>
+          <div><p className="mb-2 text-[16px] font-bold">รูปบิล / ใบส่งของ <span className="font-normal">(ไม่บังคับ)</span></p>
+            <input ref={cameraInputRef} type="file" accept="image/*" capture="environment" aria-label="ถ่ายรูปบิล" className="hidden" onChange={handleImageChange} />
+            <input ref={galleryInputRef} type="file" accept="image/*" aria-label="เลือกรูปบิล" className="hidden" onChange={handleImageChange} />
+            <div className="grid grid-cols-2 gap-3"><button type="button" onClick={() => cameraInputRef.current?.click()} className="flex min-h-11 items-center justify-center gap-2 rounded-md border border-slate-400 text-[16px] font-semibold"><Camera size={21} />ถ่ายรูป</button><button type="button" onClick={() => galleryInputRef.current?.click()} className="flex min-h-11 items-center justify-center gap-2 rounded-md border border-slate-400 text-[16px] font-semibold"><ImagePlus size={21} />เลือกรูป</button></div>
+            {imagePreview && <div className="mt-2 flex items-center gap-3 rounded-md border border-slate-300 p-2"><Image src={imagePreview} alt="รูปบิลที่แนบ" width={48} height={48} unoptimized className="size-12 object-contain" /><span className="min-w-0 flex-1 truncate text-[14px]">{receiptImage?.name}</span><button type="button" aria-label="ลบรูปบิล" className="flex size-11 items-center justify-center" onClick={() => { setReceiptImage(null); setImagePreview(null); if (cameraInputRef.current) cameraInputRef.current.value = ""; if (galleryInputRef.current) galleryInputRef.current.value = ""; }}><Trash2 size={19} /></button></div>}
           </div>
-        )}
-      </div>
+          <label className="block text-[16px] font-bold">หมายเหตุ <span className="font-normal">(ไม่บังคับ)</span><textarea aria-label="หมายเหตุ" value={notes} onChange={(event) => setNotes(event.target.value)} placeholder="ระบุหมายเหตุ" rows={2} className="mt-2 block min-h-[60px] w-full resize-y rounded-md border border-slate-400 p-3 text-[16px] font-normal outline-none focus:border-[#003366] placeholder:text-[#555]" /></label>
+        </div>}
+
+        <footer className="flex shrink-0 items-center justify-between gap-3 border-t border-slate-300 bg-white px-4 py-3 pb-[max(12px,env(safe-area-inset-bottom))]">
+          {step > 1 && <div className="min-w-0 text-[14px]"><p>{step === 2 ? `เลือก ${selectedCount} รายการ` : `${selectedCount} สินค้า`}{step === 3 && selectedCount === 1 ? ` · รับเข้า ${quantity(amounts[0]?.receivedQuantity ?? 0)} ${unitLabel(selectedProducts[0].unit)}` : ""}</p><p className="text-[16px] font-bold">{money(total)} บาท</p></div>}
+          <button type="button" disabled={isPending || isClosing || (step === 2 && selectedCount === 0)} onClick={step === 3 ? onSubmit : nextStep} className={`${primaryClass} ${step === 1 ? "w-full" : "shrink-0"}`}>{isPending && <Loader2 size={18} className="animate-spin" />}{step === 1 ? "เลือกสินค้า" : step === 2 ? "ตรวจสอบ" : isPending ? "กำลังบันทึก..." : "บันทึกรับเข้า"}{step < 3 && <ChevronRight size={21} />}</button>
+        </footer>
+      </section>
+
+      {isSupplierDrawerOpen && <div className="absolute inset-0 z-10 flex items-end justify-center bg-black/40 md:items-center md:p-6">
+        <button type="button" aria-label="ยกเลิกเลือกโรงงาน" tabIndex={-1} className="absolute inset-0" onClick={() => setIsSupplierDrawerOpen(false)} />
+        <section id="receipt-supplier-picker" role="dialog" aria-modal="true" aria-labelledby="supplier-picker-title" className="relative flex h-[min(540px,90dvh)] w-full flex-col overflow-hidden rounded-t-xl bg-white md:max-w-[540px] md:rounded-lg">
+          <header className="flex h-[50px] shrink-0 items-center gap-2 bg-[#003366] px-3 text-white"><button type="button" aria-label="กลับไปข้อมูลรับเข้า" onClick={() => setIsSupplierDrawerOpen(false)} className="flex size-11 items-center justify-center"><ChevronLeft size={24} /></button><h3 id="supplier-picker-title" className="flex-1 text-[22px] font-bold text-white">เลือกโรงงาน / ผู้ขาย</h3><button type="button" aria-label="ปิดเลือกโรงงาน" onClick={() => setIsSupplierDrawerOpen(false)} className="flex size-11 items-center justify-center"><X size={24} /></button></header>
+          <label className="mx-4 my-3 flex min-h-10 shrink-0 items-center gap-2 rounded-md border border-slate-400 px-3"><Search size={20} /><input ref={supplierSearchRef} aria-label="ค้นหาโรงงาน" placeholder="ค้นหาชื่อโรงงาน / ผู้ขาย" value={supplierQuery} onChange={(event) => setSupplierQuery(event.target.value)} className="min-w-0 flex-1 bg-transparent text-[16px] outline-none placeholder:text-[#111]" /></label>
+          <div className="min-h-0 flex-1 overflow-y-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden" role="radiogroup" aria-label="โรงงาน / ผู้จำหน่าย">{suppliers.filter((supplier) => supplier.name.toLowerCase().includes(supplierQuery.trim().toLowerCase())).map((supplier) => <label key={supplier.id} className={`relative flex min-h-[52px] cursor-pointer items-center gap-3 border-b border-slate-200 px-4 text-[16px] ${draftSupplierId === supplier.id ? "bg-[#eaf4ff] font-bold" : ""}`}><span className="flex-1">{supplier.name}</span><input type="radio" name="draft-supplier" value={supplier.id} checked={draftSupplierId === supplier.id} onChange={() => setDraftSupplierId(supplier.id)} className="size-5 appearance-none rounded-full border border-slate-400 checked:border-[#003366] checked:bg-[#003366]" />{draftSupplierId === supplier.id && <Check size={15} className="pointer-events-none absolute right-[18.5px] text-white" />}</label>)}{!suppliers.some((supplier) => supplier.name.toLowerCase().includes(supplierQuery.trim().toLowerCase())) && <p className="p-6 text-center text-[14px]">ไม่พบโรงงาน / ผู้ขาย</p>}</div>
+          <footer className="shrink-0 border-t border-slate-300 px-4 py-3 pb-[max(12px,env(safe-area-inset-bottom))]"><button type="button" disabled={!draftSupplierId} className={`${primaryClass} w-full`} onClick={() => { const supplier = suppliers.find((item) => item.id === draftSupplierId); if (!supplier) return; if (supplier.id !== supplierId) { setSelections({}); setSearchQuery(""); setSelectedCategory("all"); } setSupplierId(supplier.id); setSupplierName(supplier.name); setIsSupplierDrawerOpen(false); }}>ใช้โรงงานนี้</button></footer>
+        </section>
+      </div>}
     </div>
   );
 }

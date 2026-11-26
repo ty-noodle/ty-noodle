@@ -2,14 +2,24 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 import ts from "typescript";
+import { isStockReceiptItem } from "../../src/lib/stock/receipt-items.ts";
 
 const source = readFileSync(new URL("../../src/app/(workspace)/settings/stock/actions.ts", import.meta.url), "utf8");
 const { outputText } = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS } });
 
-function loadActions(generateError = null) {
+function loadActions(generateError = null, linkedIds = ["product"], linkError = null) {
   const calls = [];
   const uploads = [];
+  const filters = [];
   const admin = {
+    from(table) {
+      assert.equal(table, "supplier_products");
+      return { select: () => ({ eq(column, value) {
+        filters.push([column, value]);
+        if (column === "suppliers.is_active") return Promise.resolve({ data: linkedIds.map((product_id) => ({ product_id })), error: linkError });
+        return this;
+      } }) };
+    },
     async rpc(name, args) {
       calls.push({ name, args });
       return name === "generate_receipt_number"
@@ -27,13 +37,14 @@ function loadActions(generateError = null) {
     "@/lib/supabase/admin": { getSupabaseAdmin: () => admin },
     "@/lib/supabase/action": { createActionClient: async () => ({ storage: { from: () => bucket } }) },
     "@/lib/stock/admin": {},
+    "@/lib/stock/receipt-items": { isStockReceiptItem },
   };
   const loadedModule = { exports: {} };
   new Function("require", "module", "exports", outputText)((name) => {
     assert.ok(name in modules, `Unexpected dependency: ${name}`);
     return modules[name];
   }, loadedModule, loadedModule.exports);
-  return { actions: loadedModule.exports, calls, uploads };
+  return { actions: loadedModule.exports, calls, uploads, filters };
 }
 
 function receiptForm() {
@@ -72,4 +83,59 @@ test("an invalid receipt date is rejected before allocating a number", async () 
   form.set("receivedAt", "invalid");
   assert.equal((await actions.receiveStockAction({}, form)).status, "error");
   assert.equal(calls.length, 0);
+});
+
+test("receiving rejects unlinked products or a failed link lookup before allocating a number or uploading", async () => {
+  for (const [ids, error] of [[[], null], [["product"], { message: "query failed" }]]) {
+    const { actions, calls, uploads, filters } = loadActions(null, ids, error);
+    const form = receiptForm();
+    form.set("supplierId", "supplier");
+    assert.equal((await actions.receiveStockAction({}, form)).status, "error");
+    assert.equal(calls.length, 0);
+    assert.equal(uploads.length, 0);
+    assert.deepEqual(filters, [["organization_id", "org"], ["supplier_id", "supplier"], ["suppliers.is_active", true]]);
+  }
+});
+
+test("receiving accepts a product linked to the selected active supplier", async () => {
+  const { actions, calls } = loadActions();
+  const form = receiptForm();
+  form.set("supplierId", "supplier");
+  assert.equal((await actions.receiveStockAction({}, form)).status, "success");
+  assert.equal(calls.at(-1).args.p_supplier_id, "supplier");
+});
+
+test("paid and bonus rows retain their flags and bonus price cannot be nonzero", async () => {
+  const { actions, calls } = loadActions();
+  const form = receiptForm();
+  const rows = [
+    { productId: "product", quantityReceived: 1000, unit: "kg", unitCost: 20, isBonus: false },
+    { productId: "product", quantityReceived: 100, unit: "kg", unitCost: 0, isBonus: true },
+  ];
+  form.set("itemsJson", JSON.stringify(rows));
+  assert.equal((await actions.receiveStockAction({}, form)).status, "success");
+  assert.deepEqual(calls.at(-1).args.p_items, rows);
+  form.set("itemsJson", JSON.stringify([{ ...rows[1], unitCost: 20 }]));
+  const count = calls.length;
+  assert.equal((await actions.receiveStockAction({}, form)).status, "error");
+  assert.equal(calls.length, count);
+});
+
+test("editing receipt lines preserves bonus flags and removes a bonus row set to zero", async () => {
+  const { actions, calls } = loadActions();
+  const form = new FormData();
+  form.set("receiptId", "receipt");
+  form.set("receivedAt", "2026-11-25");
+  for (const [index, isBonus] of [false, true].entries()) {
+    form.set(`items[${index}].productId`, "product");
+    form.set(`items[${index}].quantityReceived`, isBonus ? "100" : "1000");
+    form.set(`items[${index}].unit`, "kg");
+    form.set(`items[${index}].unitCost`, isBonus ? "0" : "20");
+    form.set(`items[${index}].isBonus`, String(isBonus));
+  }
+  assert.equal((await actions.updateStockReceiptAction({}, form)).status, "success");
+  assert.equal(calls.at(-1).args.p_items[1].isBonus, true);
+  form.set("items[1].quantityReceived", "0");
+  assert.equal((await actions.updateStockReceiptAction({}, form)).status, "success");
+  assert.equal(calls.at(-1).args.p_items.length, 1);
 });

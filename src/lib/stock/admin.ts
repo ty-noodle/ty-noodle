@@ -2,6 +2,7 @@ import "server-only";
 
 import { cache } from "react";
 import { getSupabaseAdmin } from "@/lib/supabase/admin";
+import { getReceiptAmounts } from "@/lib/stock/receipt-items";
 import {
   getEffectiveSaleUnitCost,
   normalizeSaleUnitCostMode,
@@ -34,6 +35,7 @@ export type StockSupplierOption = {
   id: string;
   name: string;
   code: string;
+  productIds: string[];
 };
 
 export type StockMovementRow = {
@@ -163,7 +165,7 @@ export const getStockHistoryData = cache(
     }[]).map((r) => {
       const items = r.inventory_receipt_items || [];
       const totalAmount = items.reduce(
-        (sum: number, it: { quantity_received: number; unit_cost: number }) => sum + Number(it.quantity_received) * Number(it.unit_cost),
+        (sum: number, it: { quantity_received: number; unit_cost: number }) => sum + Math.round(getReceiptAmounts(Number(it.quantity_received), 0, Number(it.unit_cost)).total * 100),
         0,
       );
 
@@ -177,7 +179,7 @@ export const getStockHistoryData = cache(
         receivedAt: r.received_at,
         supplierId: r.supplier_id,
         supplierName: r.suppliers?.name || r.supplier_name || "ไม่ระบุผู้ขาย",
-        totalAmount,
+        totalAmount: totalAmount / 100,
       };
     });
   },
@@ -189,6 +191,7 @@ export type StockReceiptDetail = StockHistoryRow & {
     productName: string;
     sku: string;
     quantityReceived: number;
+    isBonus: boolean;
     unit: string;
     unitCost: number;
     lineTotal: number;
@@ -207,7 +210,7 @@ export const getStockReceiptDetail = cache(
       .select(`
         id, receipt_number, supplier_name, supplier_id, received_at, created_at, notes, receipt_url,
         inventory_receipt_items(
-          product_id, quantity_received, unit, unit_cost,
+          product_id, quantity_received, unit, unit_cost, is_bonus,
           products(name, sku, unit)
         ),
         suppliers(name, address, province, district, subdistrict, postal_code),
@@ -224,6 +227,7 @@ export const getStockReceiptDetail = cache(
       unit: string;
       unit_cost: number;
       quantity_received: number;
+      is_bonus: boolean;
       products: { name: string; sku: string; unit: string; } | null;
     }
 
@@ -248,10 +252,12 @@ export const getStockReceiptDetail = cache(
       productName: it.products?.name || "สินค้าไม่ทราบชื่อ",
       sku: it.products?.sku || "-",
       quantityReceived: Number(it.quantity_received),
+      isBonus: it.is_bonus,
       unit: it.products?.unit ?? it.unit,
       unitCost: Number(it.unit_cost),
-      lineTotal: Number(it.quantity_received) * Number(it.unit_cost),
+      lineTotal: getReceiptAmounts(Number(it.quantity_received), 0, Number(it.unit_cost)).total,
     }));
+    items.sort((a, b) => a.sku.localeCompare(b.sku) || Number(a.isBonus) - Number(b.isBonus));
 
     const totalAmount = items.reduce((sum, it) => sum + it.lineTotal, 0);
 
@@ -278,7 +284,7 @@ export const getStockDashboardData = cache(
   async (organizationId: string, movementLimit = 20, movementOffset = 0): Promise<StockDashboardData> => {
     const admin = getSupabaseAdmin();
 
-    const [productsResult, imagesResult, saleUnitsResult, movementsResult, suppliersResult] = await Promise.all([
+    const [productsResult, imagesResult, saleUnitsResult, movementsResult, suppliersResult, supplierProductsResult] = await Promise.all([
       admin.from("products")
         .select(`
           id, sku, name, cost_price, stock_quantity, reserved_quantity, unit, is_active, display_order,
@@ -310,6 +316,7 @@ export const getStockDashboardData = cache(
         .eq("organization_id", organizationId)
         .eq("is_active", true)
         .order("name", { ascending: true }),
+      admin.from("supplier_products").select("supplier_id, product_id").eq("organization_id", organizationId),
     ]);
 
     const errors = [
@@ -317,6 +324,8 @@ export const getStockDashboardData = cache(
       imagesResult.error,
       saleUnitsResult.error,
       movementsResult.error,
+      suppliersResult.error,
+      supplierProductsResult.error,
     ].filter(Boolean);
 
     if (errors.length > 0) {
@@ -413,7 +422,8 @@ export const getStockDashboardData = cache(
       suppliers: suppliers.map(s => ({
         id: s.id,
         name: s.name,
-        code: s.supplier_code
+        code: s.supplier_code,
+        productIds: (supplierProductsResult.data ?? []).filter((link) => link.supplier_id === s.id).map((link) => link.product_id),
       })),
       reservedTotal: normalizedProducts.reduce(
         (total, product) => total + product.reservedQuantity,

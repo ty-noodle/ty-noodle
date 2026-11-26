@@ -1,0 +1,1 @@
+export async function receiveStockAction(previous,form){window.__receiptSaved=Object.fromEntries(form);return {status:"success",fieldErrors:{},message:"บันทึกรับสินค้าเรียบร้อยแล้ว"}}

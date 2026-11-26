@@ -22,10 +22,25 @@ function getVehiclePalette(columnIndex: number) {
   return VEHICLE_COLUMN_PALETTES[columnIndex % VEHICLE_COLUMN_PALETTES.length] ?? VEHICLE_COLUMN_PALETTES[0];
 }
 
-function FactoryOrderSheet({ data }: { data: VehicleProductSummaryData }) {
+type FactoryOrderSheetProps = {
+  data: VehicleProductSummaryData;
+  costs?: Record<string, number>;
+};
+
+function formatMoney(value: number) {
+  return value.toLocaleString("th-TH", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+}
+
+function FactoryOrderSheet({ data, costs }: FactoryOrderSheetProps) {
+  const amounts = costs ? data.products.map((product, index) => {
+    const cost = costs[product.id];
+    if (!Number.isFinite(cost) || cost < 0) throw new Error(`ไม่พบราคาต้นทุนที่ถูกต้องของ ${product.name}`);
+    const quantity = (data.qty[index] ?? []).reduce((sum, value) => sum + value, 0);
+    return Math.round(quantity * cost * 100);
+  }) : null;
   const productCount = Math.max(data.products.length, 1);
   // A5 Landscape height is 148mm. Header/paddings are ~28mm. Available height for table rows is ~115mm.
-  const rowHeightMm = Math.max(4.0, Math.min(8.0, 115 / productCount));
+  const rowHeightMm = Math.max(4.0, Math.min(8.0, (amounts ? 107 : 115) / productCount));
 
   return (
     <section className="packing-sheet vehicle-summary-sheet">
@@ -65,6 +80,7 @@ function FactoryOrderSheet({ data }: { data: VehicleProductSummaryData }) {
                     </th>
                   );
                 })}
+                {amounts && <th className="vehicle-summary-table__amount-col">รวมเงิน (บาท)</th>}
               </tr>
             </thead>
             <tbody>
@@ -91,9 +107,18 @@ function FactoryOrderSheet({ data }: { data: VehicleProductSummaryData }) {
                       </td>
                     );
                   })}
+                  {amounts && <td className="vehicle-summary-table__amount-cell">{formatMoney(amounts[rowIndex] / 100)}</td>}
                 </tr>
               ))}
             </tbody>
+            {amounts && (
+              <tfoot>
+                <tr>
+                  <th colSpan={data.vehicles.length + 2}>รวมทั้งสิ้น (บาท)</th>
+                  <td className="vehicle-summary-table__amount-cell">{formatMoney(amounts.reduce((sum, value) => sum + value, 0) / 100)}</td>
+                </tr>
+              </tfoot>
+            )}
           </table>
         </div>
       </div>
@@ -397,16 +422,44 @@ function FactoryOrderStyles() {
         line-height: 1.3;
         color: #0f172a;
       }
+
+      .vehicle-summary-table__amount-col {
+        width: 27mm;
+        background: #eff6ff;
+        font-size: 8pt;
+        font-weight: 800;
+      }
+
+      .vehicle-summary-table td.vehicle-summary-table__amount-cell {
+        padding: 0 1.5mm;
+        text-align: right;
+        font-size: 9pt;
+        font-weight: 800;
+        font-variant-numeric: tabular-nums;
+        white-space: nowrap;
+      }
+
+      .vehicle-summary-table tfoot tr {
+        height: 8mm;
+        background: #eff6ff;
+        font-size: 9pt;
+      }
+
+      .vehicle-summary-table tfoot th,
+      .vehicle-summary-table tfoot td {
+        border-top: 1px solid #000000;
+        border-bottom: none;
+      }
     `}</style>
   );
 }
 
-export function FactoryOrderSheetLayout({ data }: { data: VehicleProductSummaryData }) {
+export function FactoryOrderSheetLayout({ data, costs }: FactoryOrderSheetProps) {
   return (
     <>
       <FactoryOrderStyles />
       <div className="packing-sheet-shell" data-capture-width="559" data-capture-height="794">
-        <FactoryOrderSheet data={data} />
+        <FactoryOrderSheet data={data} costs={costs} />
       </div>
     </>
   );

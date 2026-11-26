@@ -1,6 +1,6 @@
 "use client";
 
-import { useActionState, useEffect, useState } from "react";
+import { startTransition, useActionState, useEffect, useState } from "react";
 import { X, Calendar, Building2, Package, Save, Loader2, ChevronRight, Factory, Check } from "lucide-react";
 import { updateStockReceiptAction, type UpdateStockReceiptActionState } from "@/app/(workspace)/settings/stock/actions";
 import type { StockReceiptDetail, StockSupplierOption } from "@/lib/stock/admin";
@@ -12,6 +12,7 @@ type EditableItem = {
   productName: string;
   sku: string;
   quantityReceived: number;
+  isBonus: boolean;
   unit: string;
   unitCost: number;
   lineTotal: number;
@@ -59,15 +60,16 @@ export function StockReceiptEditModal({ receipt, suppliers, isOpen, onClose, onS
       formData.append(`items[${index}].quantityReceived`, item.quantityReceived.toString());
       formData.append(`items[${index}].unit`, item.unit);
       formData.append(`items[${index}].unitCost`, item.unitCost.toString());
+      formData.append(`items[${index}].isBonus`, String(item.isBonus));
     });
-    formAction(formData);
+    startTransition(() => formAction(formData));
   };
 
   const updateQuantity = (itemId: string, value: string) => {
     setEditableItems(prev => prev.map(item => {
       if (item.id === itemId) {
         const qty = parseFloat(value) || 0;
-        return { ...item, quantityReceived: qty, lineTotal: qty * item.unitCost };
+        return { ...item, quantityReceived: qty, lineTotal: Math.round(Math.round(qty * 1000) * Math.round(item.unitCost * 100) / 1000) / 100 };
       }
       return item;
     }));
@@ -187,7 +189,7 @@ export function StockReceiptEditModal({ receipt, suppliers, isOpen, onClose, onS
                   <div className="flex justify-between items-start">
                     <div className="min-w-0">
                       <h4 className="font-black text-slate-900 text-[16px] leading-snug break-words">
-                        {item.productName}
+                        {item.productName}{item.isBonus ? " (แถม)" : ""}
                       </h4>
                       <p className="text-[11px] text-slate-400 font-mono mt-0.5">{item.sku}</p>
                     </div>
@@ -202,6 +204,12 @@ export function StockReceiptEditModal({ receipt, suppliers, isOpen, onClose, onS
                   </div>
 
                   {/* Quantity Stepper Row */}
+                  {!item.isBonus && <label className="block text-sm font-semibold text-black">ราคาซื้อต่อหน่วย
+                    <input type="number" min="0" step="0.01" inputMode="decimal" value={item.unitCost} onChange={(event) => {
+                      const cost = Number(event.target.value);
+                      setEditableItems((previous) => previous.map((row) => row.id === item.id ? { ...row, unitCost: cost, lineTotal: Math.round(Math.round(row.quantityReceived * 1000) * Math.round(cost * 100) / 1000) / 100 } : row));
+                    }} className="mt-1 h-11 w-full rounded-md border border-slate-300 px-3 text-base" />
+                  </label>}
                   <div className="space-y-1.5">
                     <label className="text-[10px] font-black uppercase tracking-widest text-slate-400 ml-1">
                       แก้ไขจำนวน
