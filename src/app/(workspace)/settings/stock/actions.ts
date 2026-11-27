@@ -228,10 +228,7 @@ export async function receiveStockAction(
     };
   }
 
-  revalidatePath("/stock");
-  revalidatePath("/stock/history");
-  revalidatePath("/settings/stock");
-  revalidatePath("/settings/products");
+  revalidateStockSurfaces(session.organizationId);
 
   return {
     fieldErrors: {},
@@ -283,11 +280,7 @@ export async function bulkReceiveStockAction(
     return { success: false, message: error.message ?? "ระบบบันทึกรับเข้าไม่สำเร็จ" };
   }
 
-  revalidatePath("/stock");
-  revalidatePath("/stock/history");
-  revalidatePath("/settings/stock");
-  revalidatePath("/settings/products");
-  revalidatePath("/orders");
+  revalidateStockSurfaces(session.organizationId);
 
   return { success: true, message: "บันทึกรับสินค้าเข้าเรียบร้อยแล้ว" };
 }
@@ -368,17 +361,16 @@ export async function updateStockReceiptAction(
 
     if (!productId) break;
 
-    if (isBonus && quantityReceived === 0) { itemIndex++; continue; }
     if ((isBonusText && isBonusText !== "true" && isBonusText !== "false")
-      || !isStockReceiptItem({ productId, quantityReceived, unit, unitCost, isBonus })) {
+      || !isStockReceiptItem({ productId, quantityReceived: quantityReceived === 0 ? 1 : quantityReceived, unit, unitCost, isBonus })) {
       return {
         status: "error",
-        message: "Please enter valid item values. Quantity must be greater than 0 and cost cannot be negative.",
+        message: "กรุณาระบุจำนวนตั้งแต่ 0 ขึ้นไป และราคาต้องไม่ติดลบ",
         fieldErrors: { items: "Invalid item data." },
       };
     }
 
-    items.push({ productId, quantityReceived, unit, unitCost, isBonus });
+    if (quantityReceived > 0) items.push({ productId, quantityReceived, unit, unitCost, isBonus });
     itemIndex++;
   }
 
@@ -394,12 +386,8 @@ export async function updateStockReceiptAction(
     };
   }
 
-  if (items.length === 0) {
-    return {
-      status: "error",
-      message: "At least one item is required.",
-      fieldErrors: { items: "No items found." },
-    };
+  if (itemIndex === 0 && !formData.has("emptyReceipt")) {
+    return { status: "error", message: "ไม่พบรายการสินค้า กรุณาเปิดบิลอีกครั้ง", fieldErrors: {} };
   }
 
   try {
@@ -451,11 +439,7 @@ export async function updateStockReceiptAction(
       };
     }
 
-    revalidatePath("/stock/history");
-    revalidatePath("/stock");
-    revalidatePath("/settings/stock");
-    revalidatePath("/orders");
-    revalidatePath("/orders/incoming");
+    revalidateStockSurfaces(session.organizationId);
 
     return {
       status: "success",

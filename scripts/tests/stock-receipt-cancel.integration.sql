@@ -9,7 +9,7 @@ begin
     values(org,'TEST-CANCEL-'||gen_random_uuid(),'Second fixture','kg',5,50) returning id into p2;
   items:=jsonb_build_array(jsonb_build_object('productId',p,'quantityReceived',1000,'unit','kg','unitCost',20,'isBonus',false),jsonb_build_object('productId',p,'quantityReceived',100,'unit','kg','unitCost',0,'isBonus',true));
   a:=public.create_inventory_receipt(org,null,'TEST-'||gen_random_uuid(),'Test',now(),null,items,null,null);
-  assert (select stock_quantity=1110 and cost_price=20 from public.products where id=p),'Receiving must include both quantities';
+  assert (select stock_quantity=1110 and cost_price=10 from public.products where id=p),'Receiving must include both quantities';
   before_time:=public.cancel_inventory_receipt(org,a,null);
   assert (select stock_quantity=10 and cost_price=10 and reserved_quantity=3 from public.products where id=p),'Cancellation must restore stock/cost and preserve reservations';
   assert before_time=public.cancel_inventory_receipt(org,a,null),'Repeated cancellation must return the original timestamp';
@@ -25,14 +25,14 @@ begin
   a:=public.create_inventory_receipt(org,null,'TEST-'||gen_random_uuid(),'Test',now(),null,items,null,null);
   b:=public.create_inventory_receipt(org,null,'TEST-'||gen_random_uuid(),'Test',now(),null,jsonb_build_array(jsonb_build_object('productId',p,'quantityReceived',20,'unit','kg','unitCost',30)),null,null);
   perform public.cancel_inventory_receipt(org,a,null);
-  assert (select stock_quantity=30 and cost_price=30 from public.products where id=p),'Cancelling an old receipt must retain the new price';
+  assert (select stock_quantity=30 and cost_price=10 from public.products where id=p),'Cancelling an old receipt must retain the new price';
   perform public.cancel_inventory_receipt(org,b,null);
   assert (select stock_quantity=10 and cost_price=10 from public.products where id=p),'All cancelled costs must be skipped';
   -- Cancel latest first, then oldest.
   a:=public.create_inventory_receipt(org,null,'TEST-'||gen_random_uuid(),'Test',now(),null,items,null,null);
   b:=public.create_inventory_receipt(org,null,'TEST-'||gen_random_uuid(),'Test',now(),null,jsonb_build_array(jsonb_build_object('productId',p,'quantityReceived',20,'unit','kg','unitCost',30)),null,null);
   perform public.cancel_inventory_receipt(org,b,null);
-  assert (select cost_price=20 from public.products where id=p),'Previous active cost should return';
+  assert (select cost_price=10 from public.products where id=p),'Previous active cost should return';
   perform public.cancel_inventory_receipt(org,a,null);
   assert (select cost_price=10 from public.products where id=p),'Reverse cancellation order must also restore the baseline';
 
@@ -46,7 +46,7 @@ begin
   a:=public.create_inventory_receipt(org,null,'TEST-'||gen_random_uuid(),'Test',now(),null,items,null,null);
   perform public.update_inventory_receipt(org,a,now(),null,'Test',null,jsonb_build_array(jsonb_build_object('productId',p2,'quantityReceived',5,'unit','kg','unitCost',9)),null);
   assert (select stock_quantity=10 and cost_price=77 from public.products where id=p),'Removing a product during edit restores its prior cost';
-  assert (select stock_quantity=55 and cost_price=9 from public.products where id=p2);
+  assert (select stock_quantity=55 and cost_price=5 from public.products where id=p2);
   perform public.cancel_inventory_receipt(org,a,null);
   assert (select stock_quantity=50 and cost_price=5 from public.products where id=p2),'Edited receipt must cancel to the original baseline';
   assert (select stock_quantity=10 and cost_price=77 from public.products where id=p);
@@ -55,10 +55,11 @@ begin
   a:=public.create_inventory_receipt(org,null,'TEST-'||gen_random_uuid(),'Test',now(),null,jsonb_build_array(jsonb_build_object('productId',p,'quantityReceived',5,'unit','kg','unitCost',0,'isBonus',true)),null,null);
   perform public.cancel_inventory_receipt(org,a,null);
   assert (select stock_quantity=10 and cost_price=77 from public.products where id=p);
-  -- Unit changes made by a receipt are reversible.
+  -- Receipt units cannot change the product master unit.
   a:=public.create_inventory_receipt(org,null,'TEST-'||gen_random_uuid(),'Test',now(),null,jsonb_build_array(jsonb_build_object('productId',p2,'quantityReceived',5,'unit','ถุง','unitCost',9)),null,null);
+  assert (select unit='kg' from public.products where id=p2),'Receiving must not modify product units';
   perform public.cancel_inventory_receipt(org,a,null);
-  assert (select unit='kg' and cost_price=5 from public.products where id=p2),'Unit must return to its prior value';
+  assert (select unit='kg' and cost_price=5 from public.products where id=p2),'Product master unit must stay unchanged';
 
   a:=public.create_inventory_receipt(org,null,'TEST-'||gen_random_uuid(),'Test',now(),null,items,null,null);
   failed:=false;
@@ -92,15 +93,11 @@ begin
   perform public.cancel_inventory_receipt(org,a,null);
   assert (select stock_quantity=50 and cost_price=88 from public.products where id=p2);
 
-  -- An unknown legacy baseline is rejected without changing any line or stock.
+  -- A legacy bill with no prior-cost snapshot still cancels without touching master prices.
   insert into public.products(organization_id,sku,name,unit,cost_price,stock_quantity) values(org,'TEST-CANCEL-'||gen_random_uuid(),'Legacy fixture','kg',10,10) returning id into p;
   a:=public.create_inventory_receipt(org,null,'TEST-'||gen_random_uuid(),'Test',now(),null,jsonb_build_array(jsonb_build_object('productId',p,'quantityReceived',5,'unit','kg','unitCost',20)),null,null);
-  delete from public.product_cost_history where product_id=p and receipt_id is null;
-  update public.product_cost_history set cost_before=null,unit_before=null where receipt_id=a;
-  failed:=false;
-  begin perform public.cancel_inventory_receipt(org,a,null); exception when others then failed:=position('ต้นทุนก่อนรับเข้า' in sqlerrm)>0; end;
-  assert failed and (select cancelled_at is null from public.inventory_receipts where id=a),'Unknown legacy price must never be guessed';
-  assert (select stock_quantity=15 and cost_price=20 from public.products where id=p),'Failed cancellation rolls everything back';
+  perform public.cancel_inventory_receipt(org,a,null);
+  assert (select stock_quantity=10 and cost_price=10 from public.products where id=p),'Legacy cancellation must leave master cost untouched';
 
   assert not has_function_privilege('anon','public.cancel_inventory_receipt(uuid,uuid,uuid)','execute');
   assert not has_function_privilege('authenticated','public.cancel_inventory_receipt(uuid,uuid,uuid)','execute');

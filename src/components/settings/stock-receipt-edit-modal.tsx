@@ -52,6 +52,7 @@ export function StockReceiptEditModal({ receipt, suppliers, isOpen, onClose, onS
   const handleSubmit = (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     const formData = new FormData(e.currentTarget);
+    if (receipt.items.length === 0) formData.set("emptyReceipt", "1");
     formData.set("supplierId", supplierId);
     formData.set("supplierName", supplierName);
     
@@ -183,6 +184,7 @@ export function StockReceiptEditModal({ receipt, suppliers, isOpen, onClose, onS
                 </span>
               </div>
 
+              <p className="text-sm text-black">ใส่จำนวน 0 เพื่อนำรายการนั้นออกจากบิลเมื่อบันทึก</p>
               {editableItems.map((item) => (
                 <div key={item.id} className="rounded-2xl bg-white border border-slate-100 shadow-sm overflow-hidden p-4 space-y-4">
                   {/* Item Header: Name, Unit, and Total */}
@@ -203,6 +205,7 @@ export function StockReceiptEditModal({ receipt, suppliers, isOpen, onClose, onS
                     </div>
                   </div>
 
+                  {item.quantityReceived === 0 && <p className="text-sm font-semibold text-red-800">รายการนี้จะถูกนำออกจากบิลเมื่อบันทึก</p>}
                   {/* Quantity Stepper Row */}
                   {!item.isBonus && <label className="block text-sm font-semibold text-black">ราคาซื้อต่อหน่วย
                     <input type="number" min="0" step="0.01" inputMode="decimal" value={item.unitCost} onChange={(event) => {
@@ -217,7 +220,8 @@ export function StockReceiptEditModal({ receipt, suppliers, isOpen, onClose, onS
                     <div className="flex items-center gap-3">
                       <button
                         type="button"
-                        onClick={() => updateQuantity(item.id, (item.quantityReceived - 1).toString())}
+                        aria-label={`ลดจำนวน ${item.productName}${item.isBonus ? " (แถม)" : ""}`}
+                        onClick={() => updateQuantity(item.id, Math.max(0, item.quantityReceived - 1).toString())}
                         className="w-12 h-12 rounded-xl bg-slate-100 flex items-center justify-center text-slate-600 active:scale-90 transition-all hover:bg-slate-200"
                       >
                         <span className="text-2xl font-bold">−</span>
@@ -226,7 +230,8 @@ export function StockReceiptEditModal({ receipt, suppliers, isOpen, onClose, onS
                       <div className="flex-1 relative">
                         <input
                           type="number"
-                          step="0.01"
+                          step="0.001"
+                          aria-label={`จำนวน ${item.productName}${item.isBonus ? " (แถม)" : ""}`}
                           min="0"
                           value={item.quantityReceived}
                           onChange={(e) => updateQuantity(item.id, e.target.value)}

@@ -12,6 +12,7 @@ function loadActions(generateError = null, linkedIds = ["product"], linkError = 
   const uploads = [];
   const filters = [];
   const invalidations = [];
+  const updatedTags = [];
   const admin = {
     from(table) {
       assert.equal(table, "supplier_products");
@@ -34,7 +35,7 @@ function loadActions(generateError = null, linkedIds = ["product"], linkError = 
     getPublicUrl: (path) => ({ data: { publicUrl: `https://example.test/${path}` } }),
   };
   const modules = {
-    "next/cache": { revalidatePath: (path) => invalidations.push(path), revalidateTag() {}, updateTag() {} },
+    "next/cache": { revalidatePath: (path) => invalidations.push(path), revalidateTag() {}, updateTag: (tag) => updatedTags.push(tag) },
     "@/lib/auth/authorization": { requireAppRole: async () => { if (denyRole) throw new Error("forbidden"); return { organizationId: "org", userId: "user" }; } },
     "@/lib/supabase/admin": { getSupabaseAdmin: () => admin },
     "@/lib/supabase/action": { createActionClient: async () => ({ storage: { from: () => bucket } }) },
@@ -46,7 +47,7 @@ function loadActions(generateError = null, linkedIds = ["product"], linkError = 
     assert.ok(name in modules, `Unexpected dependency: ${name}`);
     return modules[name];
   }, loadedModule, loadedModule.exports);
-  return { actions: loadedModule.exports, calls, uploads, filters, invalidations };
+  return { actions: loadedModule.exports, calls, uploads, filters, invalidations, updatedTags };
 }
 
 function receiptForm() {
@@ -156,4 +157,49 @@ test("invalid ids, denied roles and failed cancellation never report success or 
   const denied = loadActions(null, [], null, null, true); await assert.rejects(denied.actions.cancelStockReceiptAction("11111111-1111-4111-8111-111111111111"), /forbidden/); assert.equal(denied.calls.length, 0);
   const failed = loadActions(null, [], null, { message: "ไม่สามารถย้อนต้นทุนได้" });
   assert.deepEqual(await failed.actions.cancelStockReceiptAction("11111111-1111-4111-8111-111111111111"), { status: "error", message: "ไม่สามารถย้อนต้นทุนได้" }); assert.equal(failed.invalidations.length, 0);
+});
+
+
+test("receiving, editing and emergency receiving expire shared product costs for immediate reads", async () => {
+  for (const operation of ["receive", "edit", "emergency"]) {
+    const app = loadActions();
+    if (operation === "receive") {
+      const form = receiptForm(); form.set("itemsJson", JSON.stringify([{productId:"product",quantityReceived:500,unit:"kg",unitCost:22,isBonus:false},{productId:"product",quantityReceived:50,unit:"kg",unitCost:0,isBonus:true}]));
+      assert.equal((await app.actions.receiveStockAction({},form)).status,"success");
+      assert.equal(app.calls.at(-1).args.p_items[0].unitCost,22);
+    } else if (operation === "edit") {
+      const form=new FormData();form.set("receiptId","receipt");form.set("receivedAt","2026-11-27");
+      for(const [key,value] of Object.entries({productId:"product",quantityReceived:"500",unit:"kg",unitCost:"22",isBonus:"false"}))form.set(`items[0].${key}`,value);
+      assert.equal((await app.actions.updateStockReceiptAction({},form)).status,"success");
+    } else assert.equal((await app.actions.bulkReceiveStockAction([{productId:"product",quantityReceived:1,unit:"kg",unitRatio:1}])).success,true);
+    for(const tag of ["settings-org","stock-org","orders-org"])assert.ok(app.updatedTags.includes(tag),`${operation}: ${tag}`);
+    for(const path of ["/settings/products","/dashboard/settings/products","/settings/stock","/orders/factory-order-sheet","/dashboard"])assert.ok(app.invalidations.includes(path),`${operation}: ${path}`);
+  }
+});
+
+
+test("zero purchased and bonus quantities remove their lines, including an all-zero receipt", async () => {
+  const app = loadActions();
+  const form = new FormData(); form.set("receiptId", "receipt"); form.set("receivedAt", "2026-11-27");
+  for (const [index, isBonus] of [false,true].entries()) {
+    for (const [field,value] of Object.entries({productId:"product",quantityReceived:"0",unit:"kg",unitCost:isBonus?"0":"22",isBonus:String(isBonus)})) form.set(`items[${index}].${field}`,value);
+  }
+  assert.equal((await app.actions.updateStockReceiptAction({},form)).status,"success");
+  assert.deepEqual(app.calls.at(-1).args.p_items, []);
+  form.set("items[1].quantityReceived","50");
+  assert.equal((await app.actions.updateStockReceiptAction({},form)).status,"success");
+  assert.deepEqual(app.calls.at(-1).args.p_items,[{productId:"product",quantityReceived:50,unit:"kg",unitCost:0,isBonus:true}]);
+});
+
+test("zero rows still validate price and bonus flags; negatives cannot remove lines", async () => {
+  for (const change of [{quantityReceived:"-1"},{unitCost:"-1"},{isBonus:"invalid"},{isBonus:"true",unitCost:"22"}]) {
+    const app=loadActions();const form=new FormData();form.set("receiptId","receipt");form.set("receivedAt","2026-11-27");
+    for(const [key,value] of Object.entries({productId:"product",quantityReceived:"0",unit:"kg",unitCost:"22",isBonus:"false",...change})) form.set(`items[0].${key}`,value);
+    assert.equal((await app.actions.updateStockReceiptAction({},form)).status,"error"); assert.equal(app.calls.length,0);
+  }
+});
+
+test("an already-empty receipt can save metadata without inventing product rows",async()=>{
+  const app=loadActions();const form=new FormData();form.set("receiptId","receipt");form.set("receivedAt","2026-11-27");form.set("emptyReceipt","1");
+  assert.equal((await app.actions.updateStockReceiptAction({},form)).status,"success");assert.deepEqual(app.calls.at(-1).args.p_items,[]);
 });

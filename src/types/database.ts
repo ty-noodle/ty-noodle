@@ -2352,14 +2352,6 @@ export type Database = {
           locked_until: string
         }[]
       }
-      restore_product_receipt_cost: {
-        Args: {
-          p_changed_receipt_id: string
-          p_organization_id: string
-          p_product_id: string
-        }
-        Returns: undefined
-      }
       revoke_app_session: { Args: { p_session_id: string }; Returns: undefined }
       set_supplier_products: {
         Args: {

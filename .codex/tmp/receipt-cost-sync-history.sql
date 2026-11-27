@@ -1,0 +1,1 @@
+select h.changed_at,h.cost_before,h.cost_after,h.changed_by_name,h.unit_label,h.voided,r.receipt_number,r.cancelled_at from public.product_cost_history h join public.products p on p.id=h.product_id left join public.inventory_receipts r on r.id=h.receipt_id where p.sku='TYN025' and h.sale_unit_id is null order by h.changed_at desc,h.event_sequence desc limit 12;

@@ -1,0 +1,24 @@
+begin;
+set local lock_timeout='5s';
+create temporary table target_order_cost as select oi.* from public.order_items oi where id in ('be9d4eb8-3a93-4704-9438-dba9b2be0f36'::uuid,'c626740d-0dc1-4ea5-b1b5-31c5172b6df5'::uuid,'60728853-d71a-4aba-96df-1ed7af26c68c'::uuid,'8b3983d0-7dff-42f8-8282-d26aacb3d5b3'::uuid,'ec9bb31a-7ec2-4fd4-b503-0d6118a8c686'::uuid,'64b47dd5-3feb-466c-9ac0-a78a1d154313'::uuid,'d2ff6401-9a16-4ab7-b925-579b7d01a594'::uuid,'233bcb73-daed-45fa-b2a6-4ad4c7071995'::uuid,'823145d4-bb8b-4ec8-a451-5a93b86ada97'::uuid,'cbd5100e-5ced-4e76-9669-349d1f669eb6'::uuid,'9f84c2f8-3a83-4339-8226-7ee63fac47b7'::uuid,'ab807bce-0a68-4c9e-ae4d-08d7574398c6'::uuid,'551c0beb-67bf-4663-8875-45ce0a71c8c0'::uuid,'6ff8d212-fd9b-453c-aaa3-a1418203d3c3'::uuid,'8e1e23f6-14d1-4400-ad9f-dc5e25633e56'::uuid,'6e6fd444-b9ba-466c-b737-20acb3b94404'::uuid,'5ffc41ee-d15b-4dc4-9f0e-95966c6d87bd'::uuid,'47ff5563-10b5-4a9b-a1ca-18a8d197bb78'::uuid,'8f229a2b-7ea9-497c-adee-df5b82fd32dd'::uuid,'24709bf3-03a5-4968-8b3d-eed5fdef9467'::uuid,'733367a0-5314-4d22-890b-453b21b6a719'::uuid,'568b89c3-e934-43b9-b50d-5b02ab1f3fa4'::uuid,'0c3c920f-a45c-4f43-9a3e-dc02b579be88'::uuid,'92d1dda9-a059-474d-b296-97e202f4da82'::uuid,'9add83c6-7f00-480d-b85f-a5030ba4a69d'::uuid,'5d1ca5f0-f202-4c10-8938-bf75e1e8b144'::uuid,'814a8e72-422a-4207-9ee5-8d8cb7803890'::uuid,'08640bac-89d7-4cea-acf1-e580ab63f20a'::uuid,'8a61d27a-f4ba-4639-8850-a54f884f5ee8'::uuid,'46633f00-75ae-442e-b7ad-21cfc53f8fb1'::uuid,'6c92464b-213f-43d5-8eaa-6a1615613a97'::uuid);
+create temporary table target_delivery_cost as select dni.* from public.delivery_note_items dni where id in ('038da6a6-9bd4-49a1-b9b1-e40a49d64662'::uuid,'6ad063d0-3df5-44e3-9580-3f2c2b6a3376'::uuid,'f74cc240-1b88-486c-be20-c83c3a1f2e64'::uuid,'671dd352-ef64-4d7c-a5a6-ff00750ea733'::uuid,'bcf87260-81fa-4396-94b5-5ca6ebc48788'::uuid,'4692be3c-6683-4f35-b13a-baf2995dc5ce'::uuid,'8d1adbe2-c02d-4fb4-9996-3ae9c99fabcb'::uuid,'2eae8327-7e4d-46a4-bd3d-7c365d01a464'::uuid,'681e4462-f610-4e65-b74c-c25935f83113'::uuid,'918b3fab-1b8c-42c1-920f-c28fac9acae6'::uuid,'f671cd96-1f4a-4cff-827b-bb3309381aac'::uuid,'107c5a90-3126-4012-8c05-613e5d6c037d'::uuid,'eebdcfe7-318f-4894-b53c-e2391388d630'::uuid,'c3c414f2-1498-4496-99b4-210b5dd97fc0'::uuid,'9a63cf61-16d7-483e-ad95-9437c237a594'::uuid,'ce3cec7c-06c7-40ab-b31e-25570978e79a'::uuid,'b9c0624a-aad0-453f-9045-dade9bc0e57a'::uuid,'a49ff9f4-4ee9-4049-9da9-ba62687a862e'::uuid,'4bc8fea7-9e70-4ceb-9219-85cd6166c443'::uuid,'4648fa95-7f6d-4219-b631-03d6ee51af16'::uuid,'f26d7d17-88bb-4012-bd59-71539054da18'::uuid,'e11e41f1-7580-41e2-b2d5-408a5826f245'::uuid,'bff91769-c684-46f8-902f-7c683380ceda'::uuid,'c23bf0b9-f3f3-4893-9aec-9a2766034986'::uuid,'7a7c51df-10a5-4438-bf4b-6c09af99a2bc'::uuid,'b1000107-8a41-452c-89f3-f725d808a904'::uuid,'62e79a6d-e388-4737-b440-faeb8cdbdf52'::uuid,'00aecb8b-58ff-4c0c-9ce0-7eb17f32df89'::uuid,'0016f1a0-f84d-41ea-b26a-99f384c79510'::uuid,'2da8fe32-155f-49be-b3ac-704581236099'::uuid,'c1bbcbf2-c3bf-4d63-a536-862b764c33b1'::uuid);
+do $verify$
+begin
+ assert (select count(*)=31 from target_order_cost);
+ assert (select count(*)=31 from target_delivery_cost);
+ assert not exists(select 1 from target_order_cost where organization_id<>'120b642e-a0ec-4f9b-a828-7345318dfe84' or product_id<>'1ed46052-b233-43c4-a0e5-4cb80d709473' or cost_price not in(0,22));
+ assert not exists(select 1 from target_delivery_cost where organization_id<>'120b642e-a0ec-4f9b-a828-7345318dfe84' or product_id<>'1ed46052-b233-43c4-a0e5-4cb80d709473' or cost_price<>22);
+end;
+$verify$;
+update public.order_items oi set cost_price=20 from target_order_cost t where oi.id=t.id and oi.organization_id=t.organization_id and oi.product_id=t.product_id and oi.cost_price=t.cost_price;
+update public.delivery_note_items dni set cost_price=20 from target_delivery_cost t where dni.id=t.id and dni.organization_id=t.organization_id and dni.product_id=t.product_id and dni.cost_price=t.cost_price;
+do $verify$
+begin
+ assert (select count(*)=31 from public.order_items oi join target_order_cost t using(id) where oi.cost_price=20);
+ assert (select count(*)=31 from public.delivery_note_items dni join target_delivery_cost t using(id) where dni.cost_price=20);
+ assert not exists(select 1 from public.order_items oi join target_order_cost t using(id) where (to_jsonb(oi)-'cost_price'-'updated_at') is distinct from (to_jsonb(t)-'cost_price'-'updated_at')),'Order prices, quantities and other fields must stay unchanged';
+ assert not exists(select 1 from public.delivery_note_items dni join target_delivery_cost t using(id) where (to_jsonb(dni)-'cost_price') is distinct from (to_jsonb(t)-'cost_price')),'Delivery selling prices, quantities and totals must stay unchanged';
+end;
+$verify$;
+commit;
+select jsonb_build_object('order_items_updated',31,'delivery_items_updated',31,'new_cost',20,'unchanged_sales_and_quantities',true);
