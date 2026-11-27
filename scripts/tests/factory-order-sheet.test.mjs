@@ -23,6 +23,18 @@ const data = {
   qty: [[10, 2.5], [1, 0.5]],
 };
 
+test("factory sheet includes the selected date or range inside the document captured for images in both price modes", () => {
+  for (const dateLabel of ["25 พฤศจิกายน 2569", "25 พฤศจิกายน 2569 - 26 พฤศจิกายน 2569"]) {
+    for (const costs of [undefined, { p1: 12.34, p2: 8.25 }]) {
+      const html = renderToStaticMarkup(React.createElement(FactoryOrderSheetLayout, { data: { ...data, dateLabel }, costs }));
+      const document = html.match(/<section class="packing-sheet vehicle-summary-sheet">[\s\S]*?<\/section>/)?.[0];
+      assert.ok(document, "Image capture must include the document");
+      assert.ok(document.includes(`<p class="factory-order-sheet__date">วันที่: ${dateLabel}</p>`));
+      assert.equal(document.split(dateLabel).length - 1, 1, "Date should appear once inside the sheet");
+    }
+  }
+});
+
 test("priced factory sheets multiply base-unit quantities across vehicles by product cost and total rounded rows", () => {
   const html = renderToStaticMarkup(React.createElement(FactoryOrderSheetLayout, {
     data, costs: { p1: 12.34, p2: 8.25 },

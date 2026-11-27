@@ -70,7 +70,7 @@ export function StockHistoryClient({ history: initialHistory, suppliers }: Props
     setIsDetailLoading(true);
     try {
       const detail = await getStockReceiptDetailAction(id);
-      if (detail) {
+      if (detail && !detail.cancelledAt) {
         setEditingReceipt(detail);
       }
     } catch (error) {
@@ -148,7 +148,7 @@ export function StockHistoryClient({ history: initialHistory, suppliers }: Props
   }
 
   const totalAmount = useMemo(
-    () => filteredHistory.reduce((sum, row) => sum + (row.totalAmount || 0), 0),
+    () => filteredHistory.reduce((sum, row) => sum + (row.cancelledAt ? 0 : row.totalAmount || 0), 0),
     [filteredHistory],
   );
 
@@ -270,8 +270,11 @@ export function StockHistoryClient({ history: initialHistory, suppliers }: Props
                       <div className="flex items-start justify-between gap-2">
                         <h3 className="break-words text-[19px] font-black leading-tight text-black transition-colors group-hover:text-[#0051d5]">
                           {row.supplierName}
+                          {row.cancelledAt && <span className="ml-2 inline-block rounded border border-red-700 px-2 py-0.5 text-[12px] font-bold text-red-800">ยกเลิกแล้ว</span>}
                         </h3>
                         <button
+                          disabled={!!row.cancelledAt}
+                          aria-label="แก้ไขบิล"
                           onClick={(e) => {
                             e.stopPropagation();
                             handleOpenEdit(row.id);
@@ -299,6 +302,8 @@ export function StockHistoryClient({ history: initialHistory, suppliers }: Props
                           </div>
 
                           <button
+                            disabled={!!row.cancelledAt}
+                            aria-label="แก้ไขบิล"
                             onClick={(e) => {
                               e.stopPropagation();
                               handleOpenEdit(row.id);
@@ -344,6 +349,10 @@ export function StockHistoryClient({ history: initialHistory, suppliers }: Props
         <StockReceiptDetailModal
           detail={selectedReceiptDetail}
           onClose={() => setSelectedReceiptDetail(null)}
+          onCancelled={() => {
+            setAllHistory((rows) => rows.map((row) => row.id === selectedReceiptDetail.id ? { ...row, cancelledAt: new Date().toISOString() } : row));
+            void refreshHistory().catch((error) => console.error("Failed to refresh cancelled receipt", error));
+          }}
           onEdit={() => {
             const id = selectedReceiptDetail.id;
             setSelectedReceiptDetail(null);

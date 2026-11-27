@@ -26,6 +26,7 @@ type ReceiveStockField = "productId" | "totalQuantity";
 type ReceiveStockItemInput = StockReceiptItemInput;
 
 export type ReceiveStockActionState = {
+  receiptId?: string;
   fieldErrors: Partial<Record<ReceiveStockField, string>>;
   message: string;
   status: "error" | "idle" | "success";
@@ -46,8 +47,12 @@ function revalidateStockSurfaces(organizationId: string) {
   updateTag(`settings-${organizationId}`);
 
   revalidatePath("/stock");
+  revalidatePath("/stock/history");
   revalidatePath("/stock/movements");
   revalidatePath("/settings/stock");
+  revalidatePath("/settings/products");
+  revalidatePath("/dashboard/settings/products");
+  revalidatePath("/orders/factory-order-sheet");
   revalidatePath("/orders/incoming");
   revalidatePath("/orders");
   revalidatePath("/dashboard");
@@ -65,6 +70,26 @@ function getNumber(formData: FormData, key: string) {
 export async function getStockReceiptDetailAction(receiptId: string): Promise<StockReceiptDetail | null> {
   const session = await requireAppRole("admin");
   return getStockReceiptDetail(session.organizationId, receiptId);
+}
+
+export async function cancelStockReceiptAction(receiptId: string): Promise<AdjustStockActionState> {
+  const session = await requireAppRole("admin");
+  if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(receiptId)) {
+    return { status: "error", message: "รายการรับเข้าไม่ถูกต้อง" };
+  }
+  try {
+    const { error } = await getSupabaseAdmin().rpc("cancel_inventory_receipt", {
+      p_organization_id: session.organizationId,
+      p_receipt_id: receiptId,
+      p_cancelled_by: session.userId,
+    });
+    if (error) return { status: "error", message: error.message || "ยกเลิกรับเข้าไม่สำเร็จ กรุณาลองใหม่" };
+    revalidateStockSurfaces(session.organizationId);
+    return { status: "success", message: "ยกเลิกรับเข้าและย้อนสต็อกเรียบร้อยแล้ว" };
+  } catch (error) {
+    console.error("[cancelStockReceiptAction]", error);
+    return { status: "error", message: "ยกเลิกรับเข้าไม่สำเร็จ กรุณาลองใหม่" };
+  }
 }
 
 export async function receiveStockAction(
@@ -183,7 +208,7 @@ export async function receiveStockAction(
     }
   }
 
-  const { error } = await admin.rpc("create_inventory_receipt", {
+  const { data: receiptId, error } = await admin.rpc("create_inventory_receipt", {
     p_created_by: session.userId,
     p_items: items,
     p_notes: notes,
@@ -211,6 +236,7 @@ export async function receiveStockAction(
   return {
     fieldErrors: {},
     message: "บันทึกรับสินค้าเข้าเรียบร้อยแล้ว",
+    receiptId: receiptId ?? undefined,
     status: "success",
   };
 }

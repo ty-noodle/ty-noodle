@@ -15,6 +15,7 @@ export function StockReceiptDocument({ detail }: { detail: StockReceiptDetail })
   const money = (value: number) => value.toLocaleString("th-TH", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
   return (
     <div className="bg-white px-4 py-5 text-[16px] font-normal leading-[1.5] text-black" style={{ fontFamily: "var(--font-sukhumvit), sans-serif" }}>
+      {detail.cancelledAt && <p className="mb-3 border border-red-700 px-3 py-2 text-center text-[16px] font-bold text-red-800">ยกเลิกแล้ว · ไม่นำไปรวมสต็อกและยอดรับเข้า</p>}
       <div className="mb-2 flex justify-end"><Image src="/ty-noodles-logo.png" alt="T&Y Noodle" width={56} height={56} loading="eager" className="object-contain" /></div>
       <div className="mb-4 text-center">
         <p className="text-[16px]">T&Y Noodle - ใบรับสินค้าเข้า</p>

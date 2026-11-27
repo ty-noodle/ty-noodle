@@ -39,3 +39,9 @@ test("receipt averages stay separate for different products and units", () => {
   const html = renderToStaticMarkup(React.createElement(loaded.exports.StockReceiptDocument, { detail }));
   assert.match(html, /10 กก\./); assert.match(html, /2 ถุง/); assert.match(html, /10\.00 บาท\/กก\./); assert.match(html, /25\.00 บาท\/ถุง/);
 });
+
+
+test("a cancelled receipt carries its void status inside the exported document", () => {
+  const html = renderToStaticMarkup(React.createElement(loaded.exports.StockReceiptDocument, { detail: { receiptNumber: "CANCELLED", receivedAt: "2026-11-27T00:00:00Z", cancelledAt: "2026-11-27T01:00:00Z", supplierName: "A", totalAmount: 0, items: [] } }));
+  assert.match(html, /ยกเลิกแล้ว/); assert.match(html, /ไม่นำไปรวมสต็อกและยอดรับเข้า/);
+});

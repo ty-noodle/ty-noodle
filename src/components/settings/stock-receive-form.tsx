@@ -13,11 +13,12 @@ import {
   startTransition,
   useRef,
 } from "react";
-import { receiveStockAction } from "@/app/(workspace)/settings/stock/actions";
+import { getStockReceiptDetailAction, receiveStockAction } from "@/app/(workspace)/settings/stock/actions";
 import type { ReceiveStockActionState } from "@/app/(workspace)/settings/stock/actions";
-import type { StockProductOption, StockSupplierOption } from "@/lib/stock/admin";
+import type { StockProductOption, StockSupplierOption, StockReceiptDetail } from "@/lib/stock/admin";
 import { buildStockReceiptItems, getReceiptAmounts, type StockReceiptDraft } from "@/lib/stock/receipt-items";
 import { StockReceiptItemFields } from "@/components/settings/stock-receipt-item-fields";
+import { StockReceiptDetailModal } from "@/components/settings/stock-receipt-detail-modal";
 import { ThaiDatePicker } from "@/components/ui/thai-date-picker";
 
 type StockReceiveFormProps = {
@@ -33,12 +34,28 @@ const initialReceiveStockState: ReceiveStockActionState = {
   status: "idle",
 };
 
-export function StockReceiveForm({
+export function StockReceiveForm(props: StockReceiveFormProps) {
+  const [savedReceipt, setSavedReceipt] = useState<StockReceiptDetail | null>(null);
+  const router = useRouter();
+
+  if (savedReceipt) {
+    return <StockReceiptDetailModal detail={savedReceipt} onClose={() => {
+      if (props.onClose) props.onClose();
+      else router.replace(props.returnHref);
+      router.refresh();
+    }} />;
+  }
+
+  return <StockReceiveDraftForm {...props} onSaved={setSavedReceipt} />;
+}
+
+function StockReceiveDraftForm({
   products,
   suppliers,
   returnHref,
   onClose,
-}: StockReceiveFormProps) {
+  onSaved,
+}: StockReceiveFormProps & { onSaved: (receipt: StockReceiptDetail) => void }) {
   const router = useRouter();
   const [actionState, formAction, isPending] = useActionState(
     receiveStockAction,
@@ -64,6 +81,8 @@ export function StockReceiveForm({
   const supplierButtonRef = useRef<HTMLButtonElement>(null);
   const [validationError, setValidationError] = useState<string | null>(null);
   const [successMessage, setSuccessMessage] = useState<string | null>(null);
+  const [isOpeningReceipt, setIsOpeningReceipt] = useState(false);
+  const openingReceiptRef = useRef(false);
   
   const cameraInputRef = useRef<HTMLInputElement>(null);
   const galleryInputRef = useRef<HTMLInputElement>(null);
@@ -140,28 +159,36 @@ export function StockReceiveForm({
   const displayErrorMessage =
     validationError ?? (actionState.status === "error" ? actionState.message : null);
 
-  const handleSuccess = useEffectEvent((message: string) => {
+  async function openSavedReceipt(receiptId: string | undefined, message: string) {
+    if (openingReceiptRef.current) return;
     setValidationError(null);
     setSuccessMessage(message);
     setIsClosing(true);
+    if (!receiptId) {
+      setValidationError("บันทึกรับเข้าแล้ว แต่ไม่พบเลขรายการสำหรับเปิดบิล กรุณาเปิดจากประวัติรับเข้า");
+      return;
+    }
+    openingReceiptRef.current = true;
+    setIsOpeningReceipt(true);
+    try {
+      const receipt = await getStockReceiptDetailAction(receiptId);
+      if (!receipt) throw new Error("Receipt unavailable");
+      onSaved(receipt);
+    } catch {
+      setValidationError("บันทึกรับเข้าแล้ว แต่เปิดใบรับเข้าไม่สำเร็จ กรุณาลองเปิดอีกครั้ง");
+    } finally {
+      openingReceiptRef.current = false;
+      setIsOpeningReceipt(false);
+    }
+  }
 
-    setTimeout(() => {
-      startTransition(() => {
-        if (onClose) {
-          onClose();
-        } else {
-          router.replace(returnHref);
-        }
-        router.refresh();
-      });
-    }, 700);
-  });
+  const handleSuccess = useEffectEvent(openSavedReceipt);
 
   useEffect(() => {
     if (actionState.status === "success") {
-      handleSuccess(actionState.message || "บันทึกรับสินค้าเรียบร้อยแล้ว");
+      void handleSuccess(actionState.receiptId, actionState.message || "บันทึกรับสินค้าเรียบร้อยแล้ว");
     }
-  }, [actionState.message, actionState.status]);
+  }, [actionState.message, actionState.receiptId, actionState.status]);
 
   const handleClose = () => {
     if (isPending) return;
@@ -169,6 +196,7 @@ export function StockReceiveForm({
     setTimeout(() => {
       if (onClose) onClose();
       else router.replace(returnHref);
+      if (actionState.status === "success") router.refresh();
     }, 400);
   };
 
@@ -274,9 +302,9 @@ export function StockReceiveForm({
   return (
     <div className="fixed inset-0 z-[100] flex items-end justify-center bg-black/40 text-[14px] font-normal leading-[1.4] text-[#111] md:items-center md:p-6" onKeyDown={handleKeyDown}>
       <button type="button" aria-label="ปิดรับสินค้าเข้าคลัง" tabIndex={-1} className="absolute inset-0" onClick={handleClose} disabled={isPending} />
-      <section ref={panelRef} tabIndex={-1} role="dialog" aria-modal="true" aria-labelledby="stock-receive-title" aria-busy={isPending} inert={isSupplierDrawerOpen} className={`relative flex w-full flex-col overflow-hidden bg-white outline-none md:max-w-[720px] md:rounded-lg ${step === 1 ? "max-h-[90dvh] rounded-t-xl" : "h-dvh md:h-[min(900px,94dvh)]"} ${isClosing ? "opacity-70" : ""}`}>
+      <section ref={panelRef} tabIndex={-1} role="dialog" aria-modal="true" aria-labelledby="stock-receive-title" aria-busy={isPending || isOpeningReceipt} inert={isSupplierDrawerOpen} className={`relative flex w-full flex-col overflow-hidden bg-white outline-none md:max-w-[720px] md:rounded-lg ${step === 1 ? "max-h-[90dvh] rounded-t-xl" : "h-dvh md:h-[min(900px,94dvh)]"} ${isClosing ? "opacity-70" : ""}`}>
         <header className="flex h-[50px] shrink-0 items-center gap-2 bg-[#003366] px-3 text-white">
-          {step > 1 && <button type="button" aria-label="ย้อนกลับ" disabled={isPending} onClick={() => setStep(step === 3 ? 2 : 1)} className="flex size-11 shrink-0 items-center justify-center"><ChevronLeft size={24} /></button>}
+          {step > 1 && <button type="button" aria-label="ย้อนกลับ" disabled={isPending || actionState.status === "success"} onClick={() => setStep(step === 3 ? 2 : 1)} className="flex size-11 shrink-0 items-center justify-center"><ChevronLeft size={24} /></button>}
           <h2 id="stock-receive-title" className="flex-1 text-[22px] font-bold text-white">รับสินค้าเข้าคลัง</h2>
           <button type="button" aria-label="ปิดหน้าต่าง" onClick={handleClose} disabled={isPending} className="flex size-11 shrink-0 items-center justify-center"><X size={25} /></button>
         </header>
@@ -311,7 +339,7 @@ export function StockReceiveForm({
           </div>
         </>}
 
-        {step === 3 && <div inert={isPending} className="min-h-0 flex-1 space-y-4 overflow-y-auto px-4 pb-5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+        {step === 3 && <div inert={isPending || actionState.status === "success"} className="min-h-0 flex-1 space-y-4 overflow-y-auto px-4 pb-5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
           <div className="relative space-y-2 border-b border-slate-300 py-3 pr-12 text-[14px]">
             <p className="flex items-center gap-3"><Calendar size={20} /><strong>วันที่รับเข้า</strong><span>{dateLabel}</span></p>
             <p className="flex items-start gap-3"><Factory size={20} className="shrink-0" /><strong className="shrink-0">โรงงาน</strong><span>{supplierName}</span></p>
@@ -338,7 +366,7 @@ export function StockReceiveForm({
 
         <footer className="flex shrink-0 items-center justify-between gap-3 border-t border-slate-300 bg-white px-4 py-3 pb-[max(12px,env(safe-area-inset-bottom))]">
           {step > 1 && <div className="min-w-0 text-[14px]"><p>{step === 2 ? `เลือก ${selectedCount} รายการ` : `${selectedCount} สินค้า`}{step === 3 && selectedCount === 1 ? ` · รับเข้า ${quantity(amounts[0]?.receivedQuantity ?? 0)} ${unitLabel(selectedProducts[0].unit)}` : ""}</p><p className="text-[16px] font-bold">{money(total)} บาท</p></div>}
-          <button type="button" disabled={isPending || isClosing || (step === 2 && selectedCount === 0)} onClick={step === 3 ? onSubmit : nextStep} className={`${primaryClass} ${step === 1 ? "w-full" : "shrink-0"}`}>{isPending && <Loader2 size={18} className="animate-spin" />}{step === 1 ? "เลือกสินค้า" : step === 2 ? "ตรวจสอบ" : isPending ? "กำลังบันทึก..." : "บันทึกรับเข้า"}{step < 3 && <ChevronRight size={21} />}</button>
+          {actionState.status === "success" ? <button type="button" disabled={isOpeningReceipt || !actionState.receiptId} onClick={() => void openSavedReceipt(actionState.receiptId, actionState.message)} className={`${primaryClass} shrink-0`}>{isOpeningReceipt && <Loader2 size={18} className="animate-spin" />}{isOpeningReceipt ? "กำลังเปิดใบรับเข้า..." : "เปิดใบรับเข้าอีกครั้ง"}</button> : <button type="button" disabled={isPending || isClosing || (step === 2 && selectedCount === 0)} onClick={step === 3 ? onSubmit : nextStep} className={`${primaryClass} ${step === 1 ? "w-full" : "shrink-0"}`}>{isPending && <Loader2 size={18} className="animate-spin" />}{step === 1 ? "เลือกสินค้า" : step === 2 ? "ตรวจสอบ" : isPending ? "กำลังบันทึก..." : "บันทึกรับเข้า"}{step < 3 && <ChevronRight size={21} />}</button>}
         </footer>
       </section>
 

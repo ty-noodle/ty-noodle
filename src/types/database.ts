@@ -949,6 +949,8 @@ export type Database = {
       }
       inventory_receipts: {
         Row: {
+          cancelled_at: string | null
+          cancelled_by: string | null
           created_at: string
           created_by: string | null
           id: string
@@ -961,6 +963,8 @@ export type Database = {
           supplier_name: string
         }
         Insert: {
+          cancelled_at?: string | null
+          cancelled_by?: string | null
           created_at?: string
           created_by?: string | null
           id?: string
@@ -973,6 +977,8 @@ export type Database = {
           supplier_name?: string
         }
         Update: {
+          cancelled_at?: string | null
+          cancelled_by?: string | null
           created_at?: string
           created_by?: string | null
           id?: string
@@ -985,6 +991,13 @@ export type Database = {
           supplier_name?: string
         }
         Relationships: [
+          {
+            foreignKeyName: "inventory_receipts_cancelled_by_fkey"
+            columns: ["cancelled_by"]
+            isOneToOne: false
+            referencedRelation: "app_users"
+            referencedColumns: ["id"]
+          },
           {
             foreignKeyName: "inventory_receipts_created_by_fkey"
             columns: ["created_by"]
@@ -1525,33 +1538,45 @@ export type Database = {
           changed_by_name: string | null
           cost_after: number
           cost_before: number | null
+          event_sequence: number
           id: string
           organization_id: string
           product_id: string
+          receipt_id: string | null
           sale_unit_id: string | null
+          unit_before: string | null
           unit_label: string
+          voided: boolean
         }
         Insert: {
           changed_at?: string
           changed_by_name?: string | null
           cost_after: number
           cost_before?: number | null
+          event_sequence?: never
           id?: string
           organization_id: string
           product_id: string
+          receipt_id?: string | null
           sale_unit_id?: string | null
+          unit_before?: string | null
           unit_label: string
+          voided?: boolean
         }
         Update: {
           changed_at?: string
           changed_by_name?: string | null
           cost_after?: number
           cost_before?: number | null
+          event_sequence?: never
           id?: string
           organization_id?: string
           product_id?: string
+          receipt_id?: string | null
           sale_unit_id?: string | null
+          unit_before?: string | null
           unit_label?: string
+          voided?: boolean
         }
         Relationships: [
           {
@@ -1566,6 +1591,13 @@ export type Database = {
             columns: ["product_id"]
             isOneToOne: false
             referencedRelation: "products"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "product_cost_history_receipt_id_fkey"
+            columns: ["receipt_id"]
+            isOneToOne: false
+            referencedRelation: "inventory_receipts"
             referencedColumns: ["id"]
           },
           {
@@ -2082,6 +2114,14 @@ export type Database = {
           sequence_value: number
         }[]
       }
+      cancel_inventory_receipt: {
+        Args: {
+          p_cancelled_by: string
+          p_organization_id: string
+          p_receipt_id: string
+        }
+        Returns: string
+      }
       cleanup_stale_orders: { Args: never; Returns: number }
       create_app_session: {
         Args: { p_ip_hash?: string; p_user_agent?: string; p_user_id: string }
@@ -2311,6 +2351,14 @@ export type Database = {
           failed_pin_attempts: number
           locked_until: string
         }[]
+      }
+      restore_product_receipt_cost: {
+        Args: {
+          p_changed_receipt_id: string
+          p_organization_id: string
+          p_product_id: string
+        }
+        Returns: undefined
       }
       revoke_app_session: { Args: { p_session_id: string }; Returns: undefined }
       set_supplier_products: {

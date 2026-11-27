@@ -7,10 +7,11 @@ import { isStockReceiptItem } from "../../src/lib/stock/receipt-items.ts";
 const source = readFileSync(new URL("../../src/app/(workspace)/settings/stock/actions.ts", import.meta.url), "utf8");
 const { outputText } = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS } });
 
-function loadActions(generateError = null, linkedIds = ["product"], linkError = null) {
+function loadActions(generateError = null, linkedIds = ["product"], linkError = null, cancelError = null, denyRole = false) {
   const calls = [];
   const uploads = [];
   const filters = [];
+  const invalidations = [];
   const admin = {
     from(table) {
       assert.equal(table, "supplier_products");
@@ -22,9 +23,10 @@ function loadActions(generateError = null, linkedIds = ["product"], linkError = 
     },
     async rpc(name, args) {
       calls.push({ name, args });
+      if (name === "cancel_inventory_receipt") return { data: null, error: cancelError };
       return name === "generate_receipt_number"
         ? { data: generateError ? null : "RCV26110502", error: generateError }
-        : { data: null, error: null };
+        : { data: name === "create_inventory_receipt" ? "11111111-1111-4111-8111-111111111111" : null, error: null };
     },
   };
   const bucket = {
@@ -32,8 +34,8 @@ function loadActions(generateError = null, linkedIds = ["product"], linkError = 
     getPublicUrl: (path) => ({ data: { publicUrl: `https://example.test/${path}` } }),
   };
   const modules = {
-    "next/cache": { revalidatePath() {}, revalidateTag() {}, updateTag() {} },
-    "@/lib/auth/authorization": { requireAppRole: async () => ({ organizationId: "org", userId: "user" }) },
+    "next/cache": { revalidatePath: (path) => invalidations.push(path), revalidateTag() {}, updateTag() {} },
+    "@/lib/auth/authorization": { requireAppRole: async () => { if (denyRole) throw new Error("forbidden"); return { organizationId: "org", userId: "user" }; } },
     "@/lib/supabase/admin": { getSupabaseAdmin: () => admin },
     "@/lib/supabase/action": { createActionClient: async () => ({ storage: { from: () => bucket } }) },
     "@/lib/stock/admin": {},
@@ -44,7 +46,7 @@ function loadActions(generateError = null, linkedIds = ["product"], linkError = 
     assert.ok(name in modules, `Unexpected dependency: ${name}`);
     return modules[name];
   }, loadedModule, loadedModule.exports);
-  return { actions: loadedModule.exports, calls, uploads, filters };
+  return { actions: loadedModule.exports, calls, uploads, filters, invalidations };
 }
 
 function receiptForm() {
@@ -60,6 +62,7 @@ test("receipt numbering uses the selected Bangkok date and image uploads cannot 
   form.set("receiptImage", new File(["image"], "receipt.jpg", { type: "image/jpeg" }));
   const result = await actions.receiveStockAction({}, form);
   assert.equal(result.status, "success");
+  assert.equal(result.receiptId, "11111111-1111-4111-8111-111111111111");
   assert.equal(calls[0].args.p_date, "2026-11-05");
   assert.equal(calls[1].args.p_receipt_number, "RCV26110502");
   assert.equal(calls[1].args.p_received_at, "2026-11-04T18:00:00.000Z");
@@ -138,4 +141,19 @@ test("editing receipt lines preserves bonus flags and removes a bonus row set to
   form.set("items[1].quantityReceived", "0");
   assert.equal((await actions.updateStockReceiptAction({}, form)).status, "success");
   assert.equal(calls.at(-1).args.p_items.length, 1);
+});
+
+
+test("cancellation uses the session organization and actor and refreshes all stock/cost surfaces", async () => {
+  const app = loadActions(); const id = "11111111-1111-4111-8111-111111111111";
+  assert.equal((await app.actions.cancelStockReceiptAction(id)).status, "success");
+  assert.deepEqual(app.calls, [{ name: "cancel_inventory_receipt", args: { p_organization_id: "org", p_receipt_id: id, p_cancelled_by: "user" } }]);
+  for (const path of ["/stock/history", "/stock", "/settings/products", "/dashboard", "/orders/factory-order-sheet"]) assert.ok(app.invalidations.includes(path), path);
+});
+
+test("invalid ids, denied roles and failed cancellation never report success or refresh data", async () => {
+  const bad = loadActions(); assert.equal((await bad.actions.cancelStockReceiptAction("invalid")).status, "error"); assert.equal(bad.calls.length, 0);
+  const denied = loadActions(null, [], null, null, true); await assert.rejects(denied.actions.cancelStockReceiptAction("11111111-1111-4111-8111-111111111111"), /forbidden/); assert.equal(denied.calls.length, 0);
+  const failed = loadActions(null, [], null, { message: "ไม่สามารถย้อนต้นทุนได้" });
+  assert.deepEqual(await failed.actions.cancelStockReceiptAction("11111111-1111-4111-8111-111111111111"), { status: "error", message: "ไม่สามารถย้อนต้นทุนได้" }); assert.equal(failed.invalidations.length, 0);
 });

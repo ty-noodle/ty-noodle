@@ -121,6 +121,7 @@ function isMissingTableError(message: string | undefined) {
 }
 
 export type StockHistoryRow = {
+  cancelledAt: string | null;
   createdAt: string;
   id: string;
   itemCount: number;
@@ -140,7 +141,7 @@ export const getStockHistoryData = cache(
     const { data, error } = await admin
       .from("inventory_receipts")
       .select(`
-        id, receipt_number, supplier_name, supplier_id, received_at, created_at, notes, receipt_url,
+        id, receipt_number, supplier_name, supplier_id, received_at, created_at, notes, receipt_url, cancelled_at,
         inventory_receipt_items(quantity_received, unit_cost),
         suppliers(name)
       `)
@@ -160,6 +161,7 @@ export const getStockHistoryData = cache(
       created_at: string;
       notes: string | null;
       receipt_url: string | null;
+      cancelled_at: string | null;
       inventory_receipt_items: { quantity_received: number; unit_cost: number }[];
       suppliers: { name: string } | null;
     }[]).map((r) => {
@@ -170,6 +172,7 @@ export const getStockHistoryData = cache(
       );
 
       return {
+        cancelledAt: r.cancelled_at,
         createdAt: r.created_at,
         id: r.id,
         itemCount: items.length,
@@ -208,7 +211,7 @@ export const getStockReceiptDetail = cache(
     const { data, error } = await admin
       .from("inventory_receipts")
       .select(`
-        id, receipt_number, supplier_name, supplier_id, received_at, created_at, notes, receipt_url,
+        id, receipt_number, supplier_name, supplier_id, received_at, created_at, notes, receipt_url, cancelled_at,
         inventory_receipt_items(
           product_id, quantity_received, unit, unit_cost, is_bonus,
           products(name, sku, unit)
@@ -238,6 +241,7 @@ export const getStockReceiptDetail = cache(
       receipt_number: string;
       notes: string | null;
       receipt_url: string | null;
+      cancelled_at: string | null;
       supplier_id: string | null;
       supplier_name: string | null;
       suppliers: { name: string; address: string | null } | null;
@@ -253,7 +257,7 @@ export const getStockReceiptDetail = cache(
       sku: it.products?.sku || "-",
       quantityReceived: Number(it.quantity_received),
       isBonus: it.is_bonus,
-      unit: it.products?.unit ?? it.unit,
+      unit: it.unit,
       unitCost: Number(it.unit_cost),
       lineTotal: getReceiptAmounts(Number(it.quantity_received), 0, Number(it.unit_cost)).total,
     }));
@@ -262,6 +266,7 @@ export const getStockReceiptDetail = cache(
     const totalAmount = items.reduce((sum, it) => sum + it.lineTotal, 0);
 
     return {
+      cancelledAt: r.cancelled_at,
       createdAt: r.created_at,
       id: r.id,
       itemCount: items.length,

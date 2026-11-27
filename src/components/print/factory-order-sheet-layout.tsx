@@ -48,11 +48,11 @@ function FactoryOrderSheet({ data, costs }: FactoryOrderSheetProps) {
         <header className="vehicle-summary-header">
           <div className="vehicle-summary-header__title-container">
             <h1 className="vehicle-summary-header__title">ใบสั่งของ</h1>
+            <p className="factory-order-sheet__date">วันที่: {data.dateLabel}</p>
           </div>
           <div className="vehicle-summary-header__line">
             <div className="vehicle-summary-header__brand">โรงงาน : โรงงานอนามัย</div>
             <div className="vehicle-summary-header__meta-inline">
-              <span>{data.dateLabel}</span>
               <span>{data.vehicles.length.toLocaleString("th-TH")} คัน</span>
               <span>{data.products.length.toLocaleString("th-TH")} รายการ</span>
             </div>
@@ -250,6 +250,8 @@ function FactoryOrderStyles() {
 
       .vehicle-summary-header__title-container {
         display: flex;
+        flex-direction: column;
+        align-items: center;
         justify-content: center;
         width: 100%;
         margin-top: 0.6mm;
@@ -278,6 +280,15 @@ function FactoryOrderStyles() {
         line-height: 1.25;
         font-weight: 800;
         white-space: nowrap;
+        text-align: center;
+      }
+
+      .factory-order-sheet__date {
+        margin: 0.4mm 0 0;
+        font-size: 10pt;
+        font-weight: 700;
+        line-height: 1.25;
+        color: #000000;
         text-align: center;
       }
 

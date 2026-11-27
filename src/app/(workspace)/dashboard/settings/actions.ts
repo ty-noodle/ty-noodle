@@ -1136,13 +1136,14 @@ export async function fetchProductCostHistory(productId: string): Promise<Produc
 
   const { data } = await admin
     .from("product_cost_history")
-    .select("id, unit_label, sale_unit_id, cost_before, cost_after, changed_by_name, changed_at")
+    .select("id, unit_label, sale_unit_id, cost_before, cost_after, changed_by_name, changed_at, inventory_receipts(cancelled_at)")
+    .eq("voided", false)
     .eq("organization_id", session.organizationId)
     .eq("product_id", productId)
     .order("changed_at", { ascending: false })
     .limit(50);
 
-  return (data ?? []) as ProductCostHistoryRow[];
+  return (data ?? []).filter((row) => !row.inventory_receipts?.cancelled_at) as ProductCostHistoryRow[];
 }
 
 export async function updateProductOrder(productIds: string[]) {
