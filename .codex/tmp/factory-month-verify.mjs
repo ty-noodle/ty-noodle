@@ -1,0 +1,10 @@
+import fs from 'node:fs';import {createRequire}from'node:module';
+const require=createRequire(import.meta.url);const ts=require('typescript');const {createClient}=require('@supabase/supabase-js');
+const env=Object.fromEntries(fs.readFileSync('.env.local','utf8').split(/\r?\n/).filter(x=>x.includes('=')&&!x.startsWith('#')).map(x=>{const i=x.indexOf('=');return[x.slice(0,i).trim(),x.slice(i+1).trim().replace(/^['"]|['"]$/g,'')]}));
+const admin=createClient(env.NEXT_PUBLIC_SUPABASE_URL,env.SUPABASE_SERVICE_ROLE_KEY,{auth:{persistSession:false}});
+const sorter={exports:{}};new Function('require','exports',ts.transpileModule(fs.readFileSync('src/lib/products/sort-by-category.ts','utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS}}).outputText)(require,sorter.exports);
+const loaded={exports:{}};new Function('require','exports',ts.transpileModule(fs.readFileSync('src/lib/orders/vehicle-product-summary.ts','utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2020}}).outputText)(id=>{if(id==='server-only')return {};if(id==='@/lib/supabase/admin')return {getSupabaseAdmin:()=>admin};if(id==='@/lib/products/sort-by-category')return sorter.exports;throw new Error('Unexpected import '+id)},loaded.exports);
+const summary=await loaded.exports.getVehicleProductSummaryData('120b642e-a0ec-4f9b-a828-7345318dfe84','2026-11-01','2026-11-30');
+fs.writeFileSync(process.argv[2],JSON.stringify(summary));
+const count=await admin.from('orders').select('id',{count:'exact'}).eq('organization_id','120b642e-a0ec-4f9b-a828-7345318dfe84').neq('status','cancelled').gte('order_date','2026-11-01').lte('order_date','2026-11-30');
+console.log(JSON.stringify({api_returned:count.data?.length,database_count:count.count,summary_products:summary.products.length,total_quantity:summary.qty.flat().reduce((s,x)=>s+x,0)}));

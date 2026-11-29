@@ -68,15 +68,13 @@ function getPackingListProductName(name: string, metadata: unknown) {
   return name;
 }
 
-export async function getVehicleProductSummaryData(
-  organizationId: string,
-  date: string,
-  endDate: string,
-): Promise<VehicleProductSummaryData> {
+async function fetchSummaryOrders(organizationId: string, date: string, endDate: string): Promise<OrderRow[]> {
   const admin = getSupabaseAdmin();
-
-  const [ordersResult, productsResult, categoriesResult, categoryItemsResult, vehiclesResult] = await Promise.all([
-    admin
+  const pageSize = 500;
+  const orders: OrderRow[] = [];
+  // Monthly ranges exceed the Data API row cap, so read every ordered page.
+  for (let offset = 0; ; offset += pageSize) {
+    const { data, error } = await admin
       .from("orders")
       .select(`
         id,
@@ -88,7 +86,26 @@ export async function getVehicleProductSummaryData(
       .eq("organization_id", organizationId)
       .neq("status", "cancelled")
       .gte("order_date", date)
-      .lte("order_date", endDate),
+      .lte("order_date", endDate)
+      .order("order_date", { ascending: true })
+      .order("id", { ascending: true })
+      .range(offset, offset + pageSize - 1);
+    if (error) throw new Error(error.message ?? "Failed to load orders for vehicle summary.");
+    const page = (data ?? []) as OrderRow[];
+    orders.push(...page);
+    if (page.length < pageSize) return orders;
+  }
+}
+
+export async function getVehicleProductSummaryData(
+  organizationId: string,
+  date: string,
+  endDate: string,
+): Promise<VehicleProductSummaryData> {
+  const admin = getSupabaseAdmin();
+
+  const [orders, productsResult, categoriesResult, categoryItemsResult, vehiclesResult] = await Promise.all([
+    fetchSummaryOrders(organizationId, date, endDate),
     admin
       .from("products")
       .select("id, sku, name, unit, display_order, metadata")
@@ -111,7 +128,6 @@ export async function getVehicleProductSummaryData(
       .order("created_at", { ascending: true }),
   ]);
 
-  if (ordersResult.error) throw new Error(ordersResult.error.message ?? "Failed to load orders for vehicle summary.");
   if (productsResult.error) throw new Error(productsResult.error.message ?? "Failed to load products for vehicle summary.");
   if (categoriesResult.error) throw new Error(categoriesResult.error.message ?? "Failed to load product categories.");
   if (categoryItemsResult.error) throw new Error(categoryItemsResult.error.message ?? "Failed to load product category items.");
@@ -156,7 +172,6 @@ export async function getVehicleProductSummaryData(
     name: vehicle.name,
   }));
 
-  const orders = (ordersResult.data ?? []) as OrderRow[];
   const hasUnassignedOrders = orders.some((order) => {
     const deliveryNotes = Array.isArray(order.delivery_notes) ? order.delivery_notes : order.delivery_notes ? [order.delivery_notes] : [];
     const activeDeliveryNote = deliveryNotes.find((note: { status: string }) => note.status !== "cancelled") as { vehicle_id: string | null } | undefined;
