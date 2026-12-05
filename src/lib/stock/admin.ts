@@ -12,6 +12,7 @@ import {
 
 export type StockProductOption = {
   costPrice: number;
+  stockUnitCost: number | null;
   id: string;
   imageUrl: string | null;
   isActive: boolean;
@@ -285,8 +286,37 @@ export const getStockReceiptDetail = cache(
   },
 );
 
+async function getLatestReceiptCosts(organizationId: string, products: ProductRow[]) {
+  const costs = new Map<string, number | null>();
+  const units = new Map(products.map((product) => [product.id, product.unit]));
+  const admin = getSupabaseAdmin();
+  for (let offset = 0; costs.size < units.size; offset += 500) {
+    const { data, error } = await admin.from("inventory_receipts")
+      .select("supplier_name, inventory_receipt_items(product_id, quantity_received, unit, unit_cost, is_bonus)")
+      .eq("organization_id", organizationId)
+      .is("cancelled_at", null)
+      .order("received_at", { ascending: false })
+      .order("created_at", { ascending: false })
+      .order("id", { ascending: false })
+      .range(offset, offset + 499);
+    if (error) return { costs, error };
+    for (const receipt of data ?? []) {
+      // Emergency receipts record an unknown price as zero, not a purchase price.
+      if (receipt.supplier_name === "ดึงข้อมูลสต็อกฉุกเฉิน") continue;
+      for (const item of receipt.inventory_receipt_items) {
+        if (item.is_bonus || Number(item.quantity_received) <= 0 || !units.has(item.product_id) || costs.has(item.product_id)) continue;
+        const price = Number(item.unit_cost);
+        const sameUnit = item.unit.trim().toLowerCase() === units.get(item.product_id)?.trim().toLowerCase();
+        costs.set(item.product_id, sameUnit && Number.isFinite(price) && price >= 0 ? price : null);
+      }
+    }
+    if ((data?.length ?? 0) < 500) break;
+  }
+  return { costs, error: null };
+}
+
 export const getStockDashboardData = cache(
-  async (organizationId: string, movementLimit = 20, movementOffset = 0): Promise<StockDashboardData> => {
+  async (organizationId: string, movementLimit = 20, movementOffset = 0, includeReceiptCosts = false): Promise<StockDashboardData> => {
     const admin = getSupabaseAdmin();
 
     const [productsResult, imagesResult, saleUnitsResult, movementsResult, suppliersResult, supplierProductsResult] = await Promise.all([
@@ -350,6 +380,13 @@ export const getStockDashboardData = cache(
     }
 
     const products = (productsResult.data ?? []) as ProductRow[];
+    const receiptCosts = includeReceiptCosts ? await getLatestReceiptCosts(organizationId, products) : null;
+    if (receiptCosts?.error) {
+      return {
+        lowStockCount: 0, movementRows: [], products: [], suppliers: [], reservedTotal: 0,
+        setupHint: "ยังโหลดราคาซื้อล่าสุดไม่สำเร็จ กรุณาลองใหม่", totalOnHandValue: 0,
+      };
+    }
     const images = (imagesResult.data ?? []) as ProductImageRow[];
     const saleUnits = (saleUnitsResult.data ?? []) as StockSaleUnitRow[];
     const movements = (movementsResult.data ?? []) as MovementRow[];
@@ -390,6 +427,7 @@ export const getStockDashboardData = cache(
 
       return {
         costPrice: baseCostPrice,
+        stockUnitCost: receiptCosts?.costs.get(product.id) ?? null,
         id: product.id,
         imageUrl: imageMap.get(product.id) ?? null,
         categoryName: product.product_category_items?.[0]?.product_categories?.name ?? null,
@@ -436,7 +474,9 @@ export const getStockDashboardData = cache(
       ),
       setupHint: null,
       totalOnHandValue: normalizedProducts.reduce(
-        (total, product) => total + product.onHandQuantity * product.costPrice,
+        (total, product) => total + (includeReceiptCosts
+          ? Math.round(product.onHandQuantity * (product.stockUnitCost ?? 0) * 100) / 100
+          : product.onHandQuantity * product.costPrice),
         0,
       ),
     };

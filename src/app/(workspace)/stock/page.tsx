@@ -8,14 +8,13 @@ export const metadata = {
 
 export default async function StockPage() {
   const session = await requireAppRole("admin");
-  const data = await getStockDashboardData(session.organizationId);
+  const data = await getStockDashboardData(session.organizationId, 20, 0, true);
 
   return (
     <>
       {data.setupHint ? (
         <div className="mb-8 rounded-xl border border-amber-200 bg-amber-50 px-4 py-4 text-sm text-amber-800">
-          {data.setupHint} กรุณารัน migration `202603161100_inventory_stock_receipts_and_movements.sql`
-          ก่อนใช้งานหน้าสต็อก
+          {data.setupHint}
         </div>
       ) : null}
 

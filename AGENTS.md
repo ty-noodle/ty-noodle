@@ -23,3 +23,4 @@ Git history is not available in this workspace, so no repository-specific commit
 
 ## Security & Configuration Tips
 Keep secrets in `.env.local` and only commit safe defaults in `.env.example`. Never hand-edit `src/types/database.ts`; regenerate it with `npm run gen:types`. Review `src/proxy.ts` and `src/lib/supabase/*` carefully when changing authentication, session handling, or middleware behavior.
+

@@ -33,8 +33,7 @@ const MobileStockCard = memo(({
   product: StockProductOption; 
   onAdjust: (productId: string) => void;
 }) => {
-  const defaultUnit = product.saleUnits.find(u => u.isDefault) || product.saleUnits[0];
-  const totalValue = product.onHandQuantity * (defaultUnit?.effectiveCostPrice ?? 0);
+  const totalValue = product.stockUnitCost === null ? null : Math.round(product.onHandQuantity * product.stockUnitCost * 100) / 100;
 
   return (
     <article
@@ -103,11 +102,11 @@ const MobileStockCard = memo(({
         <div className="space-y-1 border-b border-slate-200 pb-4 pl-4">
           <div className="flex items-center gap-1.5 text-slate-400">
             <Coins className="h-3.5 w-3.5" strokeWidth={2.5} />
-            <p className="text-[10px] font-black uppercase tracking-widest">ต้นทุน / {defaultUnit?.label ?? product.unit}</p>
+            <p className="text-[10px] font-black uppercase tracking-widest">ราคาซื้อล่าสุด / {product.unit}</p>
           </div>
           <div className="flex items-baseline gap-1">
             <span className="text-[1.5rem] font-black tracking-tight text-[#003366]">
-              ฿{formatMoney(defaultUnit?.effectiveCostPrice ?? 0)}
+              {product.stockUnitCost === null ? "—" : `฿${formatMoney(product.stockUnitCost)}`}
             </span>
           </div>
         </div>
@@ -119,8 +118,8 @@ const MobileStockCard = memo(({
             <p className="text-[10px] font-black uppercase tracking-widest">มูลค่าสต็อกรวม</p>
           </div>
           <div className="flex items-baseline gap-1">
-            <span className={`text-[1.35rem] font-black tracking-tight ${totalValue < 0 ? 'text-rose-600' : 'text-slate-900'}`}>
-              ฿{formatMoney(totalValue)}
+            <span className={`text-[1.35rem] font-black tracking-tight ${(totalValue ?? 0) < 0 ? 'text-rose-600' : 'text-slate-900'}`}>
+              {totalValue === null ? "—" : `฿${formatMoney(totalValue)}`}
             </span>
           </div>
         </div>
@@ -149,8 +148,7 @@ const DesktopStockRow = memo(({
   product: StockProductOption; 
   onAdjust: (productId: string) => void;
 }) => {
-  const defaultUnit = product.saleUnits.find(u => u.isDefault) || product.saleUnits[0];
-  const totalValue = product.onHandQuantity * (defaultUnit?.effectiveCostPrice ?? 0);
+  const totalValue = product.stockUnitCost === null ? null : Math.round(product.onHandQuantity * product.stockUnitCost * 100) / 100;
 
   return (
     <tr className="hover:bg-slate-50 transition-colors group">
@@ -186,13 +184,9 @@ const DesktopStockRow = memo(({
       </td>
       <td className="whitespace-nowrap border-b border-r border-slate-300 px-5 py-4 text-center align-middle">
         <div className="flex flex-col gap-1">
-          {product.saleUnits.map((unit) => (
-            <div key={unit.id} className="flex items-center justify-center">
-              <span className="text-sm font-bold text-slate-700">
-                ฿{formatMoney(unit.effectiveCostPrice)}
-              </span>
-            </div>
-          ))}
+          <span className="text-sm font-bold text-slate-700">
+            {product.stockUnitCost === null ? "—" : `฿${formatMoney(product.stockUnitCost)}`}
+          </span>
         </div>
       </td>
       <td className="whitespace-nowrap border-b border-r border-slate-300 px-5 py-4 text-center align-middle">
@@ -213,7 +207,7 @@ const DesktopStockRow = memo(({
       <td className="whitespace-nowrap border-b border-r border-slate-300 px-5 py-4 text-center align-middle">
         <div className="flex flex-col items-center gap-0.5">
           <span className="text-base font-bold text-slate-900">
-            ฿{formatMoney(totalValue)}
+            {totalValue === null ? "—" : `฿${formatMoney(totalValue)}`}
           </span>
           <span className="text-[9px] font-black text-slate-400 uppercase tracking-widest">VALUE</span>
         </div>
@@ -322,7 +316,7 @@ export function StockList({ products, suppliers = [], baseHref = "/stock" }: Sto
                         "รหัสสินค้า",
                         "ชื่อสินค้า",
                         "หน่วย",
-                        "ต้นทุน / หน่วย",
+                        "ราคาซื้อล่าสุด / หน่วย",
                         "คงเหลือ",
                         "มูลค่าสต็อก",
                       ].map((label, i, arr) => (
