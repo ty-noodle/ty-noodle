@@ -892,6 +892,8 @@ export function CreateOrderModal({
   const [notes, setNotes] = useState("");
   const [customerOrderCountsByDate, setCustomerOrderCountsByDate] =
     useState<Record<string, number>>(customerOrderCountsToday);
+  const [orderCountsRevision, setOrderCountsRevision] = useState(0);
+  const orderCountsRequestId = useRef(0);
 
 
   const [cart, setCart] = useState<CartItem[]>([]);
@@ -950,10 +952,11 @@ export function CreateOrderModal({
 
   useEffect(() => {
     if (!open) return;
+    const requestId = ++orderCountsRequestId.current;
     let cancelled = false;
     (async () => {
       const counts = await fetchCustomerOrderCountsForDateAction(orderDate);
-      if (!cancelled) {
+      if (!cancelled && requestId === orderCountsRequestId.current) {
         setCustomerOrderCountsByDate(counts);
       }
     })();
@@ -961,7 +964,7 @@ export function CreateOrderModal({
     return () => {
       cancelled = true;
     };
-  }, [open, orderDate]);
+  }, [open, orderDate, orderCountsRevision]);
 
   const filteredCustomers = customerPickerQuery
     ? orderedCustomers.filter((c) => {
@@ -1262,6 +1265,7 @@ export function CreateOrderModal({
       return;
     }
     startTransition(async () => {
+      const countsRequestId = orderCountsRequestId.current;
       const formData = new FormData();
       formData.set("customerId", customerId);
       formData.set("channel", "created");
@@ -1273,6 +1277,14 @@ export function CreateOrderModal({
         setError(result.error);
         return;
       }
+      if (countsRequestId === orderCountsRequestId.current) {
+        orderCountsRequestId.current += 1;
+        setCustomerOrderCountsByDate((counts) => ({
+          ...counts,
+          [customerId]: (counts[customerId] ?? 0) + 1,
+        }));
+      }
+      setOrderCountsRevision((revision) => revision + 1);
       
       // SHOW SUCCESS OVERLAY AND RESET FORM (DON'T CLOSE)
       const resolvedDeliveryNumber =
