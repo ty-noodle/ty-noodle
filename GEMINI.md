@@ -57,6 +57,9 @@ The application requires the following environment variables (defined in `.env.l
 - `LOGIN_PIN_PEPPER`: Secret pepper for PIN hashing.
 - `SESSION_SECRET`: Secret for signing session cookies.
 - `NEXT_PUBLIC_LIFF_ID`: LINE LIFF ID.
+- `AGENT_API_TOKEN`: Bearer token for `/api/agent/*` endpoints (minimum 16 characters).
+- `AGENT_ORGANIZATION_SLUG`: Optional organization slug override for `/api/agent/*` (falls back to `SEED_ORGANIZATION_SLUG` or sole active organization).
+- `AGENT_USER_ID`: Optional active `app_users.id` override for `/api/agent/*` audit fields (falls back to first active admin user).
 
 ---
 

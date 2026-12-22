@@ -11,14 +11,13 @@ import { getCustomersForOrder, getProductsForOrder, type OrderCustomerOption, ty
 import { getIncomingOrders, getOrderDetailById, type IncomingOrderListItem, type OrderDetailData } from "@/lib/orders/detail";
 import { syncBillingSnapshotsForDeliveryNumbers } from "@/lib/billing/actions";
 import { revalidateDashboardPages } from "@/lib/dashboard/revalidate-dashboard-pages";
-import { mergeItemsIntoOrder, type MergeableOrderItemInput } from "@/lib/orders/merge-order-items";
+import { mergeItemsIntoOrder } from "@/lib/orders/merge-order-items";
+import {
+  executeManualOrder,
+  type ManualOrderItemInput,
+} from "@/lib/orders/manual-order-service";
 import { notifyUpdatedCustomerReceiptForOrder } from "@/lib/orders/notify-customer-receipt";
 import { syncDeliveryNoteForOrder } from "@/lib/orders/sync-delivery-note";
-import {
-  calculateBaseQuantity,
-  calculateLineTotal,
-  isValidOrderQuantity,
-} from "@/lib/orders/quantity-rules";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { Database } from "@/types/database";
 import type { ActionResult, CustomerLastOrderSnapshot, CustomerLastOrderItem } from "./types";
@@ -39,16 +38,6 @@ type StockReductionMode = "return" | "lost";
 
 function isEditableOrderStatus(status: string | null | undefined) {
   return status !== "cancelled";
-}
-
-function mergeOrderNotes(existingNotes: string | null, nextNotes: string | null) {
-  const current = existingNotes?.trim() ?? "";
-  const incoming = nextNotes?.trim() ?? "";
-
-  if (!incoming) return current || null;
-  if (!current) return incoming;
-  if (current.includes(incoming)) return current;
-  return `${current} / ${incoming}`;
 }
 
 export async function fetchIncomingOrderDetailAction(
@@ -1225,33 +1214,8 @@ export async function fetchCustomerLastOrderItemsAction(
 
 
 
-type ManualOrderItem = {
-  productId: string;
-  quantity: number;
-  saleUnitBaseQty: number;
-  saleUnitId: string | null;
-  saleUnitLabel: string;
-  unitPrice: number;
-};
-
-function mapManualItemsToMergeableInputs(
-  items: ManualOrderItem[],
-): MergeableOrderItemInput[] {
-  return items.map((item) => ({
-    costPrice: 0,
-    productId: item.productId,
-    productSaleUnitId: item.saleUnitId,
-    quantity: item.quantity,
-    quantityInBaseUnit: calculateBaseQuantity(item.quantity, item.saleUnitBaseQty),
-    saleUnitLabel: item.saleUnitLabel,
-    saleUnitRatio: item.saleUnitBaseQty,
-    unitPrice: item.unitPrice,
-  }));
-}
-
 export async function createManualOrderAction(formData: FormData): Promise<ActionResult> {
   const session = await requireAppRole("admin");
-  const admin = getSupabaseAdmin() as unknown as ActionsAdmin;
 
   const customerId = String(formData.get("customerId") ?? "").trim();
   const channel = String(formData.get("channel") ?? "created").trim();
@@ -1259,266 +1223,35 @@ export async function createManualOrderAction(formData: FormData): Promise<Actio
   const notes = String(formData.get("notes") ?? "").trim() || null;
   const itemsJson = String(formData.get("items") ?? "[]");
 
-  let items: ManualOrderItem[];
+  let items: ManualOrderItemInput[];
   try {
-    items = JSON.parse(itemsJson) as ManualOrderItem[];
+    items = JSON.parse(itemsJson) as ManualOrderItemInput[];
   } catch {
     return { error: "ข้อมูลสินค้าไม่ถูกต้อง" };
   }
 
-  if (!customerId) return { error: "กรุณาเลือกลูกค้า" };
-  if (items.length === 0) return { error: "กรุณาเพิ่มสินค้าอย่างน้อย 1 รายการ" };
-
-  const saleUnitIds = Array.from(
-    new Set(items.map((item) => item.saleUnitId).filter((id): id is string => Boolean(id))),
-  );
-  const saleUnitsQuery = saleUnitIds.length > 0
-    ? admin
-        .from("product_sale_units")
-        .select("id, product_id, unit_label, base_unit_quantity, min_order_qty, step_order_qty")
-        .eq("organization_id", session.organizationId)
-        .eq("is_active", true)
-        .in("id", saleUnitIds)
-    : Promise.resolve({ data: [], error: null });
-  const existingOrdersQuery = admin
-    .from("orders")
-    .select("id, order_number, notes, subtotal_amount, total_amount, created_at, status")
-    .eq("organization_id", session.organizationId)
-    .eq("customer_id", customerId)
-    .eq("order_date", orderDate)
-    .order("created_at", { ascending: true });
-  const customerQuery = admin
-    .from("customers")
-    .select("id, customer_code, name, default_vehicle_id, vehicles(id, name)")
-    .eq("id", customerId)
-    .eq("organization_id", session.organizationId)
-    .single();
-  const [saleUnitsResult, existingOrdersResult, customerResult] = await Promise.all([
-    saleUnitsQuery,
-    existingOrdersQuery,
-    customerQuery,
-  ]);
-  const { data: saleUnits, error: saleUnitsError } = saleUnitsResult;
-
-  if (saleUnitsError) return { error: "ไม่สามารถตรวจสอบหน่วยขายของสินค้าได้" };
-  if (customerResult.error || !customerResult.data) {
-    return { error: "ไม่พบข้อมูลร้านค้าที่เลือก" };
-  }
-  const saleUnitsById = new Map((saleUnits ?? []).map((unit) => [unit.id, unit] as const));
-  const validatedItems: ManualOrderItem[] = [];
-
-  for (const item of items) {
-    const quantity = Number(item.quantity);
-    const unitPrice = Number(item.unitPrice);
-    if (!item.productId || !Number.isFinite(unitPrice) || unitPrice <= 0) {
-      return { error: "ข้อมูลสินค้าและราคาไม่ถูกต้อง" };
-    }
-
-    const saleUnit = item.saleUnitId ? saleUnitsById.get(item.saleUnitId) : null;
-    if (item.saleUnitId && (!saleUnit || saleUnit.product_id !== item.productId)) {
-      return { error: "หน่วยขายของสินค้าไม่ถูกต้องหรือไม่ได้เปิดใช้งาน" };
-    }
-
-    const stepOrderQty = saleUnit?.step_order_qty == null
-      ? null
-      : Number(saleUnit.step_order_qty);
-    const minOrderQty = Number(saleUnit?.min_order_qty ?? 1);
-    if (!isValidOrderQuantity(quantity, minOrderQty, stepOrderQty)) {
-      return { error: "จำนวนสินค้าต้องมากกว่า 0 มีทศนิยมได้ไม่เกิน 3 ตำแหน่ง และตรงตามเงื่อนไขการสั่ง" };
-    }
-
-    const baseUnitQuantity = Number(saleUnit?.base_unit_quantity ?? item.saleUnitBaseQty ?? 1);
-    if (!Number.isFinite(baseUnitQuantity) || baseUnitQuantity <= 0) {
-      return { error: "อัตราแปลงหน่วยของสินค้าไม่ถูกต้อง" };
-    }
-
-    validatedItems.push({
-      ...item,
-      quantity,
-      saleUnitBaseQty: baseUnitQuantity,
-      saleUnitLabel: saleUnit?.unit_label ?? item.saleUnitLabel,
-      unitPrice,
-    });
-  }
-
-  items = validatedItems;
-
-  console.log(`[createManualOrderAction] Received Date: ${orderDate}, Customer: ${customerId}`);
-
-  const totalAmount = items.reduce(
-    (sum, item) => sum + calculateLineTotal(item.quantity, item.unitPrice),
-    0,
-  );
-  const { data: existingOrderRows, error: existingOrderError } = existingOrdersResult;
-
-  if (existingOrderError) {
-    console.error("[createManualOrderAction] Existing Order Lookup Error:", existingOrderError);
-    return { error: "ไม่สามารถตรวจสอบออเดอร์เดิมได้" };
-  }
-
-  const existingOrder = (existingOrderRows ?? []).find((row) => row.status !== "cancelled") ?? null;
-
-  let orderId = existingOrder?.id ?? null;
-  let effectiveOrderNumber = existingOrder?.order_number ?? null;
-
-  if (!orderId) {
-    const { data: nextOrderNumber } = await admin.rpc("next_order_number", {
-      p_order_date: orderDate,
-      p_organization_id: session.organizationId,
-    });
-
-    if (!nextOrderNumber) {
-      return { error: "ไม่สามารถสร้างเลขออเดอร์ได้" };
-    }
-
-    const { data: newOrder, error: insertError } = await admin
-      .from("orders")
-      .insert({
-        customer_id: customerId,
-        fulfillment_status: "pending",
-        metadata: { channel, source: "manual" },
-        notes,
-        order_date: orderDate,
-        order_number: String(nextOrderNumber),
-        organization_id: session.organizationId,
-        placed_by_user_id: session.userId,
-        status: "submitted",
-        subtotal_amount: totalAmount,
-        total_amount: totalAmount,
-      })
-      .select("id, order_number")
-      .single();
-
-    if (insertError || !newOrder) {
-      console.error("[createManualOrderAction] Insert Error:", insertError);
-      return { error: "ไม่สามารถสร้างออเดอร์ได้" };
-    }
-
-    orderId = newOrder.id;
-    effectiveOrderNumber = newOrder.order_number;
-    console.log(`[createManualOrderAction] Order Created: ${orderId} for Date: ${orderDate}`);
-  } else {
-    const currentOrder = existingOrder!;
-    const mergedNotes = mergeOrderNotes(currentOrder.notes ?? null, notes);
-    const updatePayload: Record<string, unknown> = {
-      subtotal_amount: Number(currentOrder.subtotal_amount ?? 0) + totalAmount,
-      total_amount: Number(currentOrder.total_amount ?? 0) + totalAmount,
-    };
-
-    if (mergedNotes !== (currentOrder.notes ?? null)) {
-      updatePayload.notes = mergedNotes;
-    }
-
-    const { error: updateExistingOrderError } = await admin
-      .from("orders")
-      .update(updatePayload)
-      .eq("id", orderId);
-
-    if (updateExistingOrderError) {
-      console.error("[createManualOrderAction] Existing Order Update Error:", updateExistingOrderError);
-      return { error: "ไม่สามารถอัปเดตออเดอร์เดิมได้" };
-    }
-
-    console.log(`[createManualOrderAction] Merged Into Existing Order: ${orderId} for Date: ${orderDate}`);
-  }
-
-  const mergeResult = await mergeItemsIntoOrder(admin, {
-    items: mapManualItemsToMergeableInputs(items),
-    orderId,
+  const result = await executeManualOrder({
+    channel,
+    customerId,
+    items,
+    metadataSource: "manual",
+    notes,
+    onAfterSave: () => updateTag(`orders-${session.organizationId}`),
+    orderDate,
     organizationId: session.organizationId,
-  });
-
-  if ("error" in mergeResult) {
-    console.error("[createManualOrderAction] Merge Items Error:", mergeResult.error);
-    return { error: mergeResult.error ?? "ไม่สามารถรวมรายการสินค้าในออเดอร์ได้" };
-  }
-
-  const syncResult = await syncDeliveryNoteForOrder(admin, {
-    orderId,
-    organizationId: session.organizationId,
-    skipBillingSync: true,
-    skipRevalidate: true,
     userId: session.userId,
   });
 
-  if ("error" in syncResult) {
-    console.error("[createManualOrderAction] Delivery Note Sync Error:", syncResult.error);
-    return {
-      success: true,
-      orderNumber: String(effectiveOrderNumber),
-      receiptWarning: `สร้างออเดอร์สำเร็จ แต่ไม่สามารถสร้างใบส่งของอัตโนมัติได้: ${syncResult.error}`,
-    };
+  if ("error" in result) {
+    return { error: result.error };
   }
-
-  const syncedDeliveryNumber = String(syncResult.deliveryNumber);
-  effectiveOrderNumber = syncedDeliveryNumber;
-
-  const { data: updatedOrder, error: updateOrderError } = await admin
-    .from("orders")
-    .update({ order_number: syncedDeliveryNumber })
-    .eq("id", orderId)
-    .select("id, order_number, order_date, status, fulfillment_status, total_amount, created_at, notes")
-    .single();
-
-  if (updateOrderError) {
-    console.error("[createManualOrderAction] Update Order Number Error:", updateOrderError);
-  }
-
-  after(() => {
-    syncBillingSnapshotsForDeliveryNumbers({
-      organizationId: session.organizationId,
-      customerId,
-      deliveryNumbers: [syncedDeliveryNumber],
-    }).catch((err) => {
-      console.error("Background billing sync error:", err);
-    });
-
-    notifyUpdatedCustomerReceiptForOrder(admin, {
-      orderId,
-      organizationId: session.organizationId,
-    }).catch((err) => {
-      console.error("Background notify error:", err);
-    });
-
-    revalidateDashboardPages();
-    revalidatePath("/orders/incoming");
-    revalidatePath("/orders");
-    updateTag(`orders-${session.organizationId}`);
-  });
-
-  const customer = customerResult.data;
-  const customerVehicle = customer?.vehicles as { id: string; name: string } | null | undefined;
-  const productCount =
-    ("distinctProductCount" in mergeResult && typeof mergeResult.distinctProductCount === "number")
-      ? mergeResult.distinctProductCount
-      : new Set(items.map((item) => item.productId)).size;
-
-  const incomingOrder: IncomingOrderListItem | undefined = updatedOrder && customer
-    ? {
-        channelLabel: "สร้าง",
-        createdAt: updatedOrder.created_at,
-        customerCode: customer.customer_code,
-        customerId,
-        customerName: customer.name,
-        sortOrder: Number.MAX_SAFE_INTEGER,
-        id: updatedOrder.id,
-        notes: updatedOrder.notes,
-        orderDate: updatedOrder.order_date,
-        orderNumber: updatedOrder.order_number,
-        productCount,
-        fulfillmentStatus: updatedOrder.fulfillment_status,
-        status: updatedOrder.status,
-        totalAmount: Number(updatedOrder.total_amount),
-        vehicleId: customer.default_vehicle_id,
-        vehicleName: customerVehicle?.name ?? null,
-      }
-    : undefined;
 
   return {
+    deliveryNumber: result.deliveryNumber,
+    incomingOrder: result.incomingOrder,
+    orderNumber: result.orderNumber,
+    ...(result.receiptWarning ? { receiptWarning: result.receiptWarning } : {}),
     success: true,
-    orderNumber: String(effectiveOrderNumber),
-    deliveryNumber: syncedDeliveryNumber,
-    incomingOrder,
   };
 }
 export async function linkPendingLineOrderAction(formData: FormData): Promise<ActionResult> {
