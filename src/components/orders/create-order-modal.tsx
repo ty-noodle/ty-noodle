@@ -248,7 +248,7 @@ const ProductRow = React.memo(({
 
   return (
     <div
-      className={`relative flex flex-col overflow-hidden rounded-[1.4rem] border transition-all md:rounded-[1.8rem] md:border-2 md:shadow-sm ${
+      className={`relative flex min-w-0 flex-col overflow-hidden rounded-2xl border transition-all md:rounded-[1.8rem] md:border-2 md:shadow-sm ${
         isSelected
           ? isBelowCost
             ? "border-[#FF0000]/60 bg-rose-50 ring-1 ring-[#FF0000]/10"
@@ -266,30 +266,33 @@ const ProductRow = React.memo(({
             onSelect(product.id, !isSelected);
           }
         }}
-        className="relative cursor-pointer px-3 py-3 md:px-4 md:py-4"
+        aria-label={`เลือก ${product.name}`}
+        aria-pressed={isSelected}
+        className="relative cursor-pointer px-2 py-2.5 md:px-4 md:py-4"
       >
-        <div className="absolute right-3 top-3 flex h-6 w-6 shrink-0 items-center justify-center md:right-4 md:top-4">
+        <div className="absolute right-2 top-2 flex h-4 w-4 shrink-0 items-center justify-center md:right-4 md:top-4 md:h-6 md:w-6">
           <label className="relative flex cursor-pointer items-center justify-center">
             <input
               type="checkbox"
               readOnly
               tabIndex={-1}
               checked={isSelected}
-              className="peer pointer-events-none h-5 w-5 appearance-none rounded border-2 border-slate-300 transition-all checked:border-[#003366] checked:bg-[#003366]"
+              aria-label={`เลือก ${product.name}`}
+              className="peer pointer-events-none h-3.5 w-3.5 appearance-none rounded border-2 border-slate-300 transition-all checked:border-[#003366] checked:bg-[#003366] md:h-5 md:w-5"
             />
-            <Check className="pointer-events-none absolute h-3.5 w-3.5 scale-0 text-white transition-transform peer-checked:scale-100" strokeWidth={5} />
+            <Check className="pointer-events-none absolute h-2.5 w-2.5 scale-0 text-white transition-transform peer-checked:scale-100 md:h-3.5 md:w-3.5" strokeWidth={5} />
           </label>
         </div>
 
-        <div className="flex flex-col items-center gap-2.5 md:flex-row md:items-center md:gap-3">
-          <div className="relative h-16 w-16 shrink-0 overflow-hidden rounded-xl md:h-24 md:w-24">
+        <div className="flex flex-col items-center gap-1.5 md:flex-row md:items-center md:gap-3">
+          <div className="relative h-[68px] w-16 shrink-0 overflow-hidden rounded-lg md:h-24 md:w-24 md:rounded-xl">
             {product.imageUrl ? (
               <Image
                 src={product.imageUrl}
                 alt={product.name}
                 fill
                 className="object-contain"
-                sizes="(max-width: 768px) 80px, 96px"
+                sizes="(max-width: 767px) 64px, 96px"
               />
             ) : (
               <div className="flex h-full w-full items-center justify-center text-slate-100">
@@ -299,62 +302,63 @@ const ProductRow = React.memo(({
           </div>
 
           <div className="w-full min-w-0 text-center md:flex-1 md:text-left">
-            <p className="text-[11px] font-black uppercase tracking-tight text-slate-500 md:hidden">
+            <p className="text-[10px] font-black uppercase tracking-tight text-slate-950 md:hidden">
               {product.sku}
             </p>
-            <p className="mt-1 break-words text-[13px] font-black leading-tight text-slate-950 md:mt-0 md:text-[19px]">
+            <p className="mt-0.5 line-clamp-2 min-h-7 break-words text-[11px] font-black leading-[14px] text-slate-950 md:mt-0 md:line-clamp-none md:min-h-0 md:text-[19px] md:leading-tight">
               <span className="mr-2 hidden font-bold uppercase tracking-tighter text-slate-950 md:inline">
                 {product.sku}
               </span>
               {product.name}
             </p>
 
-            <div className="mt-2 flex flex-wrap items-center justify-center gap-2 md:justify-start">
-              <span className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-[13.5px] font-black shadow-sm ${
+            <div className="mt-1.5 flex items-center justify-center md:mt-2 md:flex-wrap md:justify-start md:gap-2">
+              <span className={`inline-flex max-w-full items-center justify-center gap-1 rounded-lg px-1.5 py-1 text-[9px] font-black leading-4 shadow-sm md:gap-1.5 md:px-2.5 md:text-[13.5px] ${
                 product.stockQuantity < 0 ? "bg-[#FF0000] text-white" : "bg-[#003366] text-white"
               }`}>
-                <Boxes className="h-3.5 w-3.5 md:h-4 md:w-4" strokeWidth={2.5} />
-                สต็อก: {product.stockQuantity.toLocaleString("th-TH")} {product.unit}
+                <Boxes className="h-3 w-3 shrink-0 md:h-4 md:w-4" strokeWidth={2.5} />
+                <span className="min-w-0 break-words">สต็อก: {product.stockQuantity.toLocaleString("th-TH")} {product.unit}</span>
               </span>
             </div>
 
-            <div className="mt-2.5 flex flex-wrap items-center justify-center gap-2 md:justify-start md:gap-3">
+            {(!noCustomer || addedCount > 0) && <div className="mt-1.5 flex flex-wrap items-center justify-center gap-1 md:mt-2.5 md:justify-start md:gap-3">
               {!noCustomer && (
                 customerPrice > 0 ? (
-                  <span className="inline-flex items-center rounded-lg bg-emerald-50 px-2 py-1 text-[11px] font-black text-emerald-700 ring-1 ring-inset ring-emerald-600/20 md:px-2.5 md:text-[13px]">
+                  <span className="inline-flex items-center rounded-lg bg-emerald-50 px-1.5 py-1 text-[9px] font-black text-emerald-700 ring-1 ring-inset ring-emerald-600/20 md:px-2.5 md:text-[13px]">
                     ราคา {formatTHB(customerPrice)} บ.
                   </span>
                 ) : (
-                  <span className="inline-flex items-center rounded-lg bg-[#FF0000] px-2 py-1 text-[11px] font-black text-white shadow-sm md:px-2.5 md:text-[13px]">
+                  <span className="inline-flex items-center rounded-lg bg-[#FF0000] px-1.5 py-1 text-[9px] font-black text-white shadow-sm md:px-2.5 md:text-[13px]">
                     ยังไม่มีราคา
                   </span>
                 )
               )}
 
               {addedCount > 0 && (
-                <span className="rounded-lg bg-[#003366] px-2 py-1 text-[11px] font-black text-white shadow-sm md:px-2.5 md:text-[12px]">
+                <span className="rounded-lg bg-[#003366] px-1.5 py-1 text-[9px] font-black text-white shadow-sm md:px-2.5 md:text-[12px]">
                   ในตะกร้า {addedCount} {unit?.label}
                 </span>
               )}
-            </div>
+            </div>}
           </div>
         </div>
       </div>
 
       {isSelected && selection && (
-        <div className="bg-[#003366]/5 px-3 pb-4 pt-2 md:px-4 md:pb-4 md:pt-1">
-          <div className="space-y-3">
-            <div className="space-y-2">
-              <label className="text-[14px] font-black uppercase tracking-wider text-slate-600">
+        <div className="bg-[#003366]/5 px-1.5 pb-2 pt-1.5 md:px-4 md:pb-4 md:pt-1">
+          <div className="space-y-1.5 md:space-y-3">
+            <div className="space-y-1 md:space-y-2">
+              <label className="text-[10px] font-black text-slate-600 md:text-[14px] md:uppercase md:tracking-wider">
                 จำนวน ({unit?.label})
               </label>
-              <div className="flex items-center gap-2.5">
+              <div className="flex h-11 min-w-0 items-center overflow-hidden rounded-xl border border-slate-200 bg-white md:h-auto md:gap-2.5 md:overflow-visible md:rounded-none md:border-0 md:bg-transparent">
                 <button
                   type="button"
                   onClick={() => onUpdateSelection(product.id, "quantity", String(stepByRule(Number(selection.quantity), -1, unit?.minOrderQty ?? 1, unit?.stepOrderQty ?? null)))}
-                  className="flex h-10 w-10 items-center justify-center rounded-2xl border border-slate-100 bg-white text-slate-700 shadow-md active:scale-90"
+                  aria-label={`ลดจำนวน ${product.name}`}
+                  className="flex h-11 w-7 shrink-0 items-center justify-center text-slate-700 active:bg-slate-100 md:h-10 md:w-10 md:rounded-2xl md:border md:border-slate-100 md:bg-white md:shadow-md"
                 >
-                  <Minus className="h-6 w-6" strokeWidth={3} />
+                  <Minus className="h-3.5 w-3.5 md:h-6 md:w-6" strokeWidth={3} />
                 </button>
                 <input
                   type="number"
@@ -363,25 +367,27 @@ const ProductRow = React.memo(({
                   step={unit?.stepOrderQty ?? 0.5}
                   value={selection.quantity}
                   onChange={(e) => onUpdateSelection(product.id, "quantity", e.target.value)}
-                  className="h-10 w-full min-w-0 rounded-2xl border-2 border-transparent bg-white px-2 text-center text-xl font-black text-slate-950 shadow-md outline-none focus:border-[#003366]/30"
+                  aria-label={`จำนวน ${product.name}`}
+                  className="h-10 w-0 min-w-0 flex-1 appearance-none border-0 bg-white px-0 text-center text-base font-black text-slate-950 outline-none focus:ring-2 focus:ring-inset focus:ring-[#003366]/30 [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none md:w-full md:flex-auto md:rounded-2xl md:border-2 md:border-transparent md:px-2 md:text-xl md:shadow-md"
                 />
                 <button
                   type="button"
                   onClick={() => onUpdateSelection(product.id, "quantity", String(stepByRule(Number(selection.quantity), 1, unit?.minOrderQty ?? 1, unit?.stepOrderQty ?? null)))}
-                  className="flex h-10 w-10 items-center justify-center rounded-2xl border border-slate-100 bg-white text-slate-700 shadow-md active:scale-90"
+                  aria-label={`เพิ่มจำนวน ${product.name}`}
+                  className="flex h-11 w-7 shrink-0 items-center justify-center text-slate-700 active:bg-slate-100 md:h-10 md:w-10 md:rounded-2xl md:border md:border-slate-100 md:bg-white md:shadow-md"
                 >
-                  <Plus className="h-6 w-6" strokeWidth={3} />
+                  <Plus className="h-3.5 w-3.5 md:h-6 md:w-6" strokeWidth={3} />
                 </button>
               </div>
             </div>
 
-            <div className="space-y-2">
-              <div className="flex items-center justify-between">
-                <label className={`text-[14px] font-black uppercase tracking-wider ${isBelowCost ? "text-[#FF0000]" : "text-slate-600"}`}>
+            <div className="space-y-1 md:space-y-2">
+              <div className="flex min-w-0 items-center justify-between gap-0.5 md:gap-1">
+                <label className={`whitespace-nowrap text-[8px] font-black md:text-[14px] md:uppercase md:tracking-wider ${isBelowCost ? "text-[#FF0000]" : "text-slate-600"}`}>
                   ราคาต่อ{unit?.label}
                 </label>
                 {effectiveCost > 0 && (
-                  <span className={`rounded-full border px-2 py-0.5 text-[11px] font-black ${
+                  <span className={`whitespace-nowrap text-[8px] font-bold md:rounded-full md:border md:px-2 md:py-0.5 md:text-[11px] ${
                     isBelowCost
                       ? "animate-pulse border-[#FF0000] bg-white text-[#FF0000] shadow-sm"
                       : "border-slate-200 text-slate-400"
@@ -396,7 +402,8 @@ const ProductRow = React.memo(({
                   value={selection.unitPrice}
                   disabled={selection.isPriceLocked}
                   onChange={(e) => onUpdateSelection(product.id, "unitPrice", e.target.value)}
-                  className={`h-10 w-full rounded-2xl border-2 pl-4 pr-12 text-xl font-black shadow-md outline-none transition-all ${
+                  aria-label={`ราคาต่อหน่วย ${product.name}`}
+                  className={`h-10 w-full min-w-0 rounded-xl border-2 pl-1 pr-9 text-base font-black shadow-sm outline-none transition-all md:rounded-2xl md:pl-4 md:pr-12 md:text-xl md:shadow-md ${
                     selection.isPriceLocked
                       ? "border-transparent bg-slate-100 text-slate-400 shadow-none"
                       : "border-transparent bg-white text-slate-950 focus:border-[#003366]/30"
@@ -405,7 +412,8 @@ const ProductRow = React.memo(({
                 <button
                   type="button"
                   onClick={() => onUpdateSelection(product.id, "isPriceLocked", !selection.isPriceLocked)}
-                  className={`absolute right-1.5 top-1/2 flex h-8 w-8 -translate-y-1/2 items-center justify-center rounded-xl transition-all active:scale-90 ${
+                  aria-label={`${selection.isPriceLocked ? "ปลดล็อก" : "ล็อก"}ราคา ${product.name}`}
+                  className={`absolute right-1 top-1/2 flex h-9 w-7 -translate-y-1/2 items-center justify-center rounded-lg transition-all active:scale-90 md:right-1.5 md:h-8 md:w-8 md:rounded-xl ${
                     selection.isPriceLocked
                       ? "text-slate-400"
                       : isBelowCost
@@ -420,11 +428,11 @@ const ProductRow = React.memo(({
           </div>
 
           {isBelowCost && (
-            <div className="mt-3 flex items-center gap-3 rounded-2xl border border-white/20 bg-[#FF0000] px-4 py-3 text-[13px] font-black text-white shadow-xl shadow-rose-500/30 animate-in zoom-in-95 duration-200 md:mt-4 md:border-2 md:px-5 md:py-4 md:text-[16px] md:shadow-rose-500/40">
-              <AlertTriangle className="h-6 w-6 shrink-0 text-yellow-300" strokeWidth={3} />
+            <div className="mt-3 hidden flex-col items-start gap-1 rounded-xl border border-white/20 bg-[#FF0000] px-1.5 py-2 text-[10px] font-black text-white shadow-xl shadow-rose-500/30 animate-in zoom-in-95 duration-200 md:mt-4 md:flex md:flex-row md:items-center md:gap-3 md:rounded-2xl md:border-2 md:px-5 md:py-4 md:text-[16px] md:shadow-rose-500/40">
+              <AlertTriangle className="h-4 w-4 shrink-0 text-yellow-300 md:h-6 md:w-6" strokeWidth={3} />
               <div className="min-w-0 flex-1">
                 <p className="leading-tight">ราคาต่ำกว่าทุน!</p>
-                <p className="mt-1 text-[13px] font-bold uppercase tracking-tight opacity-90">
+                <p className="mt-1 break-words text-[9px] font-bold uppercase tracking-tight opacity-90 md:text-[13px]">
                   ต้นทุนของ {unit?.label} นี้คือ ฿{formatTHB(effectiveCost)}
                 </p>
               </div>
@@ -709,7 +717,7 @@ function ProductSelectModal({
         {/* Header */}
         <div className="flex shrink-0 items-center justify-between gap-4 border-b border-slate-100 bg-white px-4 py-2.5 sm:px-8 sm:py-4">
           <div className="min-w-0 flex-1">
-            <h3 className="text-lg font-black tracking-tight text-slate-900 sm:text-xl">เลือกสินค้าเพิ่ม</h3>
+            <h3 className="text-xl font-black tracking-tight text-slate-950 sm:text-xl">เลือกสินค้าเพิ่ม</h3>
             {selectedCustomerLabel && (
               <p className="mt-0.5 text-[10px] font-bold text-[#003366] truncate sm:text-xs">ร้าน: {selectedCustomerLabel}</p>
             )}
@@ -717,17 +725,18 @@ function ProductSelectModal({
           <button
             type="button"
             onClick={onClose}
-            className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-slate-100 text-slate-500 transition active:scale-95 sm:h-11 sm:w-11 sm:rounded-2xl"
+            aria-label="ปิดเลือกสินค้า"
+            className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-slate-100 text-slate-950 transition active:scale-95 sm:rounded-2xl"
           >
             <X className="h-5 w-5 sm:h-6 sm:w-6" strokeWidth={3} />
           </button>
         </div>
 
         {/* Combined Search & Category Filter */}
-        <div className="shrink-0 border-b-2 border-slate-100 bg-white px-4 py-3 sm:px-8">
+        <div className="shrink-0 border-b-2 border-slate-100 bg-white px-3 py-3 sm:px-8">
           <div className="flex items-center gap-2">
-            <div className="flex flex-1 items-center gap-2 rounded-2xl border-2 border-slate-100 bg-slate-50 px-3 py-2.5 focus-within:border-[#003366]/40 focus-within:bg-white transition-all shadow-sm">
-              <Search className="h-5 w-5 text-slate-400" />
+            <div className="flex min-w-0 flex-1 items-center gap-2 rounded-2xl border-2 border-slate-100 bg-slate-50 px-3 py-2.5 focus-within:border-[#003366]/40 focus-within:bg-white transition-all shadow-sm">
+              <Search className="h-5 w-5 shrink-0 text-slate-950" />
               <input
                 type="text"
                 value={query}
@@ -738,13 +747,13 @@ function ProductSelectModal({
             </div>
             <button
               onClick={() => setCategoryPickerOpen(true)}
-              className="flex items-center gap-2 rounded-2xl border-2 border-slate-100 bg-slate-50 px-3 py-2.5 text-sm font-black text-slate-700 transition active:scale-95 hover:border-[#003366]/20 shadow-sm shrink-0"
+              className="flex w-[32%] shrink-0 items-center justify-between gap-1 rounded-2xl border-2 border-slate-100 bg-slate-50 px-2.5 py-2.5 text-xs font-black text-slate-950 transition active:scale-95 hover:border-[#003366]/20 shadow-sm sm:w-auto sm:gap-2 sm:px-3 sm:text-sm"
             >
-              <div className="flex flex-col items-start leading-none gap-1">
-                <span className="text-[9px] text-slate-400 uppercase tracking-widest">หมวดหมู่</span>
-                <span className="text-[#003366] truncate max-w-[90px]">{activeCategoryName}</span>
+              <div className="flex min-w-0 flex-col items-start leading-none gap-1">
+                <span className="text-[9px] text-slate-950 uppercase tracking-widest">หมวดหมู่</span>
+                <span className="max-w-full truncate text-[#003366] sm:max-w-[90px]">{activeCategoryName}</span>
               </div>
-              <ChevronRight className="h-3.5 w-3.5 text-slate-300" strokeWidth={4} />
+              <ChevronRight className="h-3 w-3 shrink-0 rotate-90 text-slate-950 sm:h-3.5 sm:w-3.5" strokeWidth={3} />
             </button>
           </div>
         </div>
@@ -767,8 +776,8 @@ function ProductSelectModal({
               <p className="text-lg font-black uppercase tracking-widest text-center px-6">ไม่พบสินค้าที่ตรงกับการค้นหา</p>
             </div>
           ) : (
-            <div className="space-y-4 p-3 md:space-y-0 md:p-5">
-              <div className="grid grid-cols-2 gap-3 md:grid-cols-2 md:gap-4 lg:grid-cols-3">
+            <div className="p-2.5 md:p-5">
+              <div className="grid grid-cols-3 items-start gap-1.5 md:grid-cols-2 md:gap-4 lg:grid-cols-3">
                 {filteredProducts.map((p) => (
                   <ProductRow
                     key={p.id}
@@ -788,17 +797,17 @@ function ProductSelectModal({
         </div>
 
         {/* Modal Footer */}
-        <div className="shrink-0 border-t-2 border-slate-200 bg-white px-5 py-4 pb-safe-or-4 sm:px-8 shadow-[0_-10px_40px_rgba(0,0,0,0.1)]">
-          <div className="flex items-center justify-between gap-6">
+        <div className="shrink-0 border-t-2 border-slate-200 bg-white px-4 py-3 pb-safe-or-4 sm:px-8 sm:py-4 shadow-[0_-10px_40px_rgba(0,0,0,0.1)]">
+          <div className="flex items-center justify-between gap-4 sm:gap-6">
             <div className="min-w-0">
-              <p className="text-[10px] font-black text-slate-400 uppercase tracking-widest leading-none mb-1">เลือกแล้ว</p>
+              <p className="text-[10px] font-black text-slate-950 uppercase tracking-widest leading-none mb-1">เลือกแล้ว</p>
               <p className="text-2xl font-black text-[#003366] tabular-nums leading-none">{selectedIds.size} <span className="text-xs">รายการ</span></p>
             </div>
             <button
               type="button"
               onClick={() => void handleConfirm()}
               disabled={saving || selectedIds.size === 0}
-              className="flex-1 flex items-center justify-center gap-3 rounded-2xl bg-[#003366] py-3.5 text-xl font-black text-white shadow-xl shadow-[#003366]/30 transition-all hover:bg-[#002244] disabled:opacity-40 active:scale-[0.98]"
+              className="flex min-w-0 flex-1 items-center justify-center gap-2 rounded-2xl bg-[#003366] py-3.5 text-lg font-black text-white shadow-xl shadow-[#003366]/30 transition-all hover:bg-[#002244] disabled:opacity-40 active:scale-[0.98] sm:gap-3 sm:text-xl"
             >
               {saving ? (
                 <>
