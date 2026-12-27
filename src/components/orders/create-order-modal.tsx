@@ -777,7 +777,7 @@ function ProductSelectModal({
             </div>
           ) : (
             <div className="p-2.5 md:p-5">
-              <div className="grid grid-cols-3 items-start gap-1.5 md:grid-cols-2 md:gap-4 lg:grid-cols-3">
+              <div className="grid grid-cols-3 items-start gap-1.5 md:gap-4">
                 {filteredProducts.map((p) => (
                   <ProductRow
                     key={p.id}
