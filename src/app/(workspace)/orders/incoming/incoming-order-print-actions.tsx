@@ -1,14 +1,13 @@
 import dynamic from "next/dynamic";
 import type { IncomingOrderListItem } from "@/lib/orders/detail";
 import type { OrderProductOption } from "@/lib/orders/manage";
+import type { OrderPrintStore } from "@/lib/orders/print-selection";
 import { getSupabaseAdmin } from "@/lib/supabase/admin";
 import { compareCustomerOrder } from "@/lib/settings/customer-order";
 import { IncomingOrdersDeliveryActions } from "@/components/orders/incoming-orders-delivery-actions";
 import type { PackingListSummaryProduct, PackingListSummaryStore } from "@/components/orders/packing-list-summary-button";
 const PackingListSummaryButton = dynamic(() => import("@/components/orders/packing-list-summary-button").then((mod) => mod.PackingListSummaryButton));
-const PrintPackingListCombinedButton = dynamic(() => import("@/components/orders/print-packing-list-combined-button").then((mod) => mod.PrintPackingListCombinedButton));
-const PrintVehicleProductSummaryButton = dynamic(() => import("@/components/orders/print-vehicle-product-summary-button").then((mod) => mod.PrintVehicleProductSummaryButton));
-const PrintFactoryOrderSheetButton = dynamic(() => import("@/components/orders/print-factory-order-sheet-button").then((mod) => mod.PrintFactoryOrderSheetButton));
+const PrintOrderStoreButton = dynamic(() => import("@/components/orders/print-order-store-button").then((mod) => mod.PrintOrderStoreButton));
 const MobilePrintActions = dynamic(() => import("@/components/orders/mobile-print-actions").then((mod) => mod.MobilePrintActions));
 
 type IncomingOrderSummaryItemRow = {
@@ -237,6 +236,15 @@ export async function IncomingOrderPrintActions({
     deliveryNoteIds: deliveryIdMap.get(`${store.customerId}_${store.orderDate}`) ?? [],
   }));
 
+  const printStoreMap = new Map<string, OrderPrintStore>();
+  for (const order of filteredPrintOrders) {
+    const store = printStoreMap.get(order.customerId) ?? { id: order.customerId, code: order.customerCode, name: order.customerName, vehicleNames: [] };
+    const vehicleName = order.vehicleName || "ยังไม่กำหนดรถ";
+    if (!store.vehicleNames.includes(vehicleName)) store.vehicleNames.push(vehicleName);
+    printStoreMap.set(store.id, store);
+  }
+  const printStores = [...printStoreMap.values()].sort(compareCustomerOrder);
+
   return <>
             {/* Mobile View: Premium Actions Bottom Sheet */}
             <div className="block sm:hidden w-full">
@@ -247,6 +255,7 @@ export async function IncomingOrderPrintActions({
                 summaryProducts={summaryProducts}
                 summaryStores={summaryStores}
                 visibleOrderStores={visibleOrderStores}
+                printStores={printStores}
               />
             </div>
 
@@ -258,9 +267,9 @@ export async function IncomingOrderPrintActions({
                   products={summaryProducts}
                   stores={summaryStores}
                 />
-                <PrintPackingListCombinedButton date={orderDate} endDate={endDate} />
-                <PrintVehicleProductSummaryButton date={orderDate} endDate={endDate} />
-                <PrintFactoryOrderSheetButton date={orderDate} endDate={endDate} />
+                <PrintOrderStoreButton document="packing" date={orderDate} endDate={endDate} stores={printStores} />
+                <PrintOrderStoreButton document="vehicle" date={orderDate} endDate={endDate} stores={printStores} />
+                <PrintOrderStoreButton document="factory" date={orderDate} endDate={endDate} stores={printStores} label="พิมพ์ใบสั่งของ" />
                 <IncomingOrdersDeliveryActions date={orderDate} endDate={endDate} stores={visibleOrderStores} />
               </div>
             </div>

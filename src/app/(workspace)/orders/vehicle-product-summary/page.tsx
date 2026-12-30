@@ -5,6 +5,7 @@ import { MobilePinchZoom } from "@/components/print/mobile-pinch-zoom";
 import { VehicleProductSummaryLayout } from "@/components/print/vehicle-product-summary-layout";
 import { requireAnyRole } from "@/lib/auth/authorization";
 import { getVehicleProductSummaryData } from "@/lib/orders/vehicle-product-summary";
+import { parsePrintCustomerIds } from "@/lib/orders/print-selection";
 
 export const metadata = { title: "สรุปสินค้าตามรถ" };
 
@@ -13,6 +14,7 @@ type Props = {
     date?: string;
     endDate?: string;
     autoprint?: string;
+    customers?: string;
   }>;
 };
 
@@ -31,7 +33,8 @@ async function VehicleProductSummaryPage({ searchParams }: Props) {
   const endDate = params.endDate ?? date;
   const autoprint = params.autoprint === "1";
 
-  const summaryData = await getVehicleProductSummaryData(session.organizationId, date, endDate);
+  const customerIds = parsePrintCustomerIds(params.customers);
+  const summaryData = await getVehicleProductSummaryData(session.organizationId, date, endDate, customerIds);
   const hasData = summaryData.products.length > 0;
 
   return (

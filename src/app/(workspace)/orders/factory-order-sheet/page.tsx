@@ -5,6 +5,7 @@ import { FactoryOrderSheetLayout } from "@/components/print/factory-order-sheet-
 import { MobilePinchZoom } from "@/components/print/mobile-pinch-zoom";
 import { requireAnyRole } from "@/lib/auth/authorization";
 import { getVehicleProductSummaryData, VehicleSummaryProduct } from "@/lib/orders/vehicle-product-summary";
+import { parsePrintCustomerIds } from "@/lib/orders/print-selection";
 import { getSupabaseAdmin } from "@/lib/supabase/admin";
 
 export const metadata = { title: "พิมพ์ใบสั่งของ (โรงงานอนามัย)" };
@@ -15,6 +16,7 @@ type Props = {
     endDate?: string;
     autoprint?: string;
     showPrices?: string;
+    customers?: string;
   }>;
 };
 
@@ -35,7 +37,8 @@ async function FactoryOrderSheetPage({ searchParams }: Props) {
   const showPrices = params.showPrices === "1";
 
   // Fetch full vehicle summary data
-  const summaryData = await getVehicleProductSummaryData(session.organizationId, date, endDate);
+  const customerIds = parsePrintCustomerIds(params.customers);
+  const summaryData = await getVehicleProductSummaryData(session.organizationId, date, endDate, customerIds);
 
   // Target product SKUs for the factory order sheet
   const TARGET_SKUS = new Set([

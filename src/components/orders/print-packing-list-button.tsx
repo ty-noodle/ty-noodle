@@ -8,6 +8,7 @@ type PrintPackingListButtonProps = {
   endDate?: string;
   layout?: "standard" | "transposed";
   label?: string;
+  customerIds?: string[];
 };
 
 export function PrintPackingListButton({
@@ -15,14 +16,15 @@ export function PrintPackingListButton({
   endDate,
   layout = "standard",
   label = "พิมพ์ใบจัดของ",
+  customerIds,
 }: PrintPackingListButtonProps) {
   const [loading, setLoading] = useState(false);
   const basePageUrl = useMemo(
     () =>
       `/orders/packing-list?date=${date}${endDate ? `&endDate=${endDate}` : ""}${
         layout !== "standard" ? `&layout=${layout}` : ""
-      }`,
-    [date, endDate, layout],
+      }${customerIds ? `&customers=${encodeURIComponent(customerIds.join(","))}` : ""}`,
+    [date, endDate, layout, customerIds],
   );
 
   function handlePrint() {

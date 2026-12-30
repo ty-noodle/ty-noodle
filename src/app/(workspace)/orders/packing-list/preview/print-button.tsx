@@ -4,33 +4,34 @@ import { AlertTriangle, Download, Image as ImageIcon, Loader2, Printer, X } from
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 
-type PreviewImage = {
-  dataUrl: string;
-  blob: Blob;
-  name: string;
-};
+import { capturePages, releasePages, renderPackingPage, type CapturedPage } from "@/lib/print/capture-pages";
+import { createImageArchive } from "@/lib/print/image-archive";
+import { isApplePhotoDevice, shareImagesToPhotos } from "@/lib/print/apple-photo-share";
 
-const FALLBACK_CAPTURE_WIDTH = 1123;
-const FALLBACK_CAPTURE_HEIGHT = 794;
-
-let cachedFontEmbedCSS: string | null = null;
-
-function dataUrlToBlob(dataUrl: string): Blob {
-  const parts = dataUrl.split(",");
-  const mime = parts[0]?.match(/:(.*?);/)?.[1] ?? "image/png";
-  const binary = atob(parts[1] ?? "");
-  const bytes = new Uint8Array(binary.length);
-
-  for (let i = 0; i < binary.length; i += 1) {
-    bytes[i] = binary.charCodeAt(i);
+// Share in-flight work between preload and capture, keyed by the fonts actually
+// used by this document. Do not traverse every page or unrelated UI for fonts.
+const fontPromises = new Map<string, Promise<string>>();
+async function getCaptureFonts(target: HTMLElement) {
+  const key = [...new Set([target, ...target.querySelectorAll<HTMLElement>("*")].map((node) => getComputedStyle(node).fontFamily))].sort().join("|");
+  let promise = fontPromises.get(key);
+  if (!promise) {
+    promise = (async () => {
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      try {
+        return await Promise.race([
+          (async () => {
+            await document.fonts.ready;
+            const { getFontEmbedCSS } = await import("html-to-image");
+            return getFontEmbedCSS(target, { preferredFontFormat: "woff2" });
+          })(),
+          new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new Error("โหลดฟอนต์ไม่สำเร็จ กรุณาลองใหม่")), 15000); }),
+        ]);
+      } finally { clearTimeout(timer); }
+    })();
+    fontPromises.set(key, promise);
+    promise.catch(() => fontPromises.delete(key));
   }
-
-  return new Blob([bytes], { type: mime });
-}
-
-function createFileName(base: string, page: number) {
-  const safe = base.replace(/[^\w\u0E00-\u0E7F-]+/g, "-").replace(/-+/g, "-").replace(/^-|-$/g, "");
-  return `${safe || "packing-list"}-หน้า${page}.png`;
+  return promise;
 }
 
 export function PackingListPrintButton({
@@ -58,27 +59,37 @@ export function PackingListPrintButton({
   const [isCapturing, setIsCapturing] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [showPreview, setShowPreview] = useState(false);
-  const [previewImages, setPreviewImages] = useState<PreviewImage[]>([]);
+  const [previewImages, setPreviewImages] = useState<CapturedPage[]>([]);
   const fallbackTimerRef = useRef<number | null>(null);
+  const captureRef = useRef<AbortController | null>(null);
+  const pagesRef = useRef<CapturedPage[]>([]);
+  const [progress, setProgress] = useState({ completed: 0, total: 0 });
+  const [isSaving, setIsSaving] = useState(false);
+  const [usesPhotos, setUsesPhotos] = useState(false);
 
   useEffect(() => {
-    // Preload web fonts in the background to make PDF/image generation instant
-    if (typeof window !== "undefined" && !cachedFontEmbedCSS) {
-      const preloadFonts = async () => {
-        try {
-          await document.fonts.ready;
-          const htmlToImage = await import("html-to-image");
-          const css = await htmlToImage.getFontEmbedCSS(document.body);
-          cachedFontEmbedCSS = css;
-          console.log("[FontPreloader:PrintButton] Web fonts pre-loaded and cached successfully.");
-        } catch (e) {
-          console.warn("[FontPreloader:PrintButton] Failed to background-preload fonts:", e);
-        }
-      };
-      const timer = setTimeout(preloadFonts, 1200);
-      return () => clearTimeout(timer);
-    }
+    const timer = window.setTimeout(() => {
+      const target = document.querySelector<HTMLElement>(targetSelector);
+      if (target) void getCaptureFonts(target).catch(() => { /* Retried on capture. */ });
+    }, 1200);
+    return () => window.clearTimeout(timer);
+  }, [targetSelector]);
+
+  useEffect(() => () => {
+    captureRef.current?.abort();
+    releasePages(pagesRef.current);
+    if (fallbackTimerRef.current) window.clearTimeout(fallbackTimerRef.current);
   }, []);
+
+  function closePreview() {
+    captureRef.current?.abort();
+    captureRef.current = null;
+    releasePages(pagesRef.current);
+    pagesRef.current = [];
+    setPreviewImages([]);
+    setShowPreview(false);
+    setIsCapturing(false);
+  }
 
   useEffect(() => {
     if (!showPreview) return;
@@ -111,7 +122,7 @@ export function PackingListPrintButton({
   function handlePrintFromPreview() {
     if (isPrinting || isCapturing) return;
 
-    setShowPreview(false);
+    closePreview();
     setIsPrinting(true);
 
     const done = () => {
@@ -128,126 +139,81 @@ export function PackingListPrintButton({
   }
 
   async function handleOpenPreview(mode: "print" | "save") {
-    if (isPrinting || isCapturing) return;
-
-    const actionLabel = mode === "print" ? "เปิดตัวอย่างก่อนพิมพ์" : "บันทึกรูป";
-    if (!confirmUnassigned(actionLabel)) return;
-
+    if (isPrinting || captureRef.current) return;
+    if (!confirmUnassigned(mode === "print" ? "เปิดตัวอย่างก่อนพิมพ์" : "บันทึกรูป")) return;
+    const controller = new AbortController();
+    setUsesPhotos(isApplePhotoDevice(navigator));
+    captureRef.current = controller;
+    releasePages(pagesRef.current);
+    pagesRef.current = [];
     setIsCapturing(true);
     setErrorMessage(null);
     setShowPreview(true);
     setPreviewImages([]);
-
+    const targets = Array.from(document.querySelectorAll<HTMLElement>(targetSelector));
+    setProgress({ completed: 0, total: targets.length });
     try {
-      const htmlToImage = await import("html-to-image");
-      const targets = Array.from(document.querySelectorAll<HTMLElement>(targetSelector));
-
-      if (targets.length === 0) {
-        throw new Error("ไม่พบหน้าสำหรับสร้างตัวอย่างเอกสาร");
-      }
-
-      let fontEmbedCSS: string | undefined;
-      if (cachedFontEmbedCSS) {
-        fontEmbedCSS = cachedFontEmbedCSS;
-      } else {
-        try {
-          await Promise.race([
-            document.fonts.ready,
-            new Promise((_, reject) => setTimeout(() => reject(new Error("Font load timeout")), 2000)),
-          ]);
-          fontEmbedCSS = await Promise.race([
-            htmlToImage.getFontEmbedCSS(document.body),
-            new Promise<string>((_, reject) => setTimeout(() => reject(new Error("Font CSS embed timeout")), 2000)),
-          ]);
-          cachedFontEmbedCSS = fontEmbedCSS;
-        } catch (error) {
-          console.warn("Failed to embed fonts, continue without embedded fonts:", error);
-        }
-      }
-
-      const captured: PreviewImage[] = [];
-
-      for (let i = 0; i < targets.length; i += 1) {
-        const target = targets[i];
-        const datasetWidth = Number(target.dataset.captureWidth ?? "");
-        const datasetHeight = Number(target.dataset.captureHeight ?? "");
-        const captureWidth = datasetWidth || target.offsetWidth || FALLBACK_CAPTURE_WIDTH;
-        const captureHeight = datasetHeight || target.offsetHeight || FALLBACK_CAPTURE_HEIGHT;
-
-        const dataUrl = await htmlToImage.toPng(target, {
-          backgroundColor: "#ffffff",
-          cacheBust: true,
-          fontEmbedCSS,
-          pixelRatio: 2,
-          width: captureWidth,
-          height: captureHeight,
-          style: {
-            width: `${captureWidth}px`,
-            height: `${captureHeight}px`,
-            maxWidth: "none",
-            maxHeight: "none",
-            margin: "0",
-            boxShadow: "none",
-            display: "block",
-            transform: "none",
-            transformOrigin: "top left",
-          },
-        });
-
-        captured.push({
-          dataUrl,
-          blob: dataUrlToBlob(dataUrl),
-          name: createFileName(`${documentTitle}-${dateLabel || "export"}`, i + 1),
-        });
-
-        setPreviewImages([...captured]);
-      }
+      if (!targets.length) throw new Error("ไม่พบหน้าสำหรับสร้างตัวอย่างเอกสาร");
+      const fontEmbedCSS = await getCaptureFonts(targets[0]);
+      controller.signal.throwIfAborted();
+      const { toCanvas } = await import("html-to-image");
+      const pages = await capturePages(targets, {
+        name: `${documentTitle}-${dateLabel || "export"}`,
+        signal: controller.signal,
+        onProgress: (completed) => setProgress({ completed, total: targets.length }),
+        render: async (target, width, height) => {
+          if (target.classList.contains("packing-sheet") && target.querySelector(".packing-sheet__inner")) return renderPackingPage(target, width, height, fontEmbedCSS);
+          const canvas = await toCanvas(target, {
+            backgroundColor: "#ffffff", fontEmbedCSS, pixelRatio: 2, width, height,
+            style: { width: `${width}px`, height: `${height}px`, maxWidth: "none", maxHeight: "none", margin: "0", boxShadow: "none", display: "block", transform: "none", transformOrigin: "top left" },
+          });
+          try {
+            return await new Promise<Blob>((resolve, reject) => canvas.toBlob((blob) => blob ? resolve(blob) : reject(new Error("สร้างภาพไม่สำเร็จ")), "image/png"));
+          } finally { canvas.width = 0; canvas.height = 0; }
+        },
+      });
+      pagesRef.current = pages;
+      setPreviewImages(pages);
     } catch (error) {
-      console.error("Document image capture failed:", error);
-      setErrorMessage(error instanceof Error ? error.message : "สร้างตัวอย่างเอกสารไม่สำเร็จ");
-      setShowPreview(false);
+      if (!controller.signal.aborted) {
+        console.error("Document image capture failed:", error);
+        setErrorMessage(error instanceof Error ? error.message : "สร้างตัวอย่างเอกสารไม่สำเร็จ");
+        setShowPreview(false);
+      }
     } finally {
-      setIsCapturing(false);
+      if (captureRef.current === controller) {
+        captureRef.current = null;
+        setIsCapturing(false);
+      }
     }
   }
 
   async function downloadAll() {
-    if (previewImages.length === 0) return;
-
-    const isIOS =
-      /iPad|iPhone|iPod/.test(navigator.userAgent) ||
-      (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
-    const files = previewImages.map((image) => new File([image.blob], image.name, { type: "image/png" }));
-
-    if (isIOS && navigator.share && navigator.canShare && navigator.canShare({ files })) {
-      try {
-        await navigator.share({
-          files,
-          title: documentTitle,
-        });
-        setShowPreview(false);
+    if (!previewImages.length || isSaving || isCapturing) return;
+    setIsSaving(true);
+    setErrorMessage(null);
+    try {
+      if (isApplePhotoDevice(navigator)) {
+        const files = previewImages.map((image) => new File([image.blob], image.name, { type: "image/png" }));
+        const result = await shareImagesToPhotos(files, documentTitle, navigator);
+        if (result === "shared") closePreview();
         return;
-      } catch (error) {
-        console.error("[WebShare:PackingList]", error);
-        if (error instanceof Error && error.name === "AbortError") {
-          return;
-        }
       }
-    }
-
-    previewImages.forEach((image, index) => {
-      window.setTimeout(() => {
-        const link = document.createElement("a");
-        link.href = image.dataUrl;
-        link.download = image.name;
-        link.rel = "noopener";
-        document.body.appendChild(link);
-        link.click();
-        document.body.removeChild(link);
-      }, index * 600);
-    });
-
-    setShowPreview(false);
+      const multiple = previewImages.length > 1;
+      const blob = multiple ? await createImageArchive(previewImages) : previewImages[0].blob;
+      if (pagesRef.current !== previewImages) return;
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = multiple ? previewImages[0].name.replace(/-หน้า1\.png$/, ".zip") : previewImages[0].name;
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      // Keep the URL alive long enough for Safari to start the download.
+      window.setTimeout(() => URL.revokeObjectURL(url), 60000);
+    } catch (error) {
+      setErrorMessage(error instanceof Error ? error.message : "บันทึกรูปไม่สำเร็จ กรุณาลองใหม่");
+    } finally { setIsSaving(false); }
   }
 
   return (
@@ -291,8 +257,8 @@ export function PackingListPrintButton({
                 </div>
                 <div className="min-w-0">
                   <h3 className="text-base font-black tracking-tight text-white sm:text-xl">{`ตัวอย่าง${documentTitle}`}</h3>
-                  <p className="truncate text-[10px] font-bold uppercase tracking-[0.15em] text-slate-400 sm:text-xs">
-                    {isCapturing ? `กำลังประมวลผล (${previewImages.length} หน้า)...` : `${previewImages.length} หน้า พร้อมพิมพ์หรือบันทึกรูป`}
+                  <p role="status" aria-live="polite" style={{ color: "#94a3b8" }} className="truncate text-[10px] font-bold uppercase tracking-[0.15em] text-slate-400 sm:text-xs">
+                    {isCapturing ? `กำลังสร้างภาพ ${progress.completed} / ${progress.total} หน้า` : `${previewImages.length} หน้า พร้อมพิมพ์หรือบันทึกรูป`}
                   </p>
                 </div>
               </div>
@@ -311,17 +277,19 @@ export function PackingListPrintButton({
                     <button
                       type="button"
                       onClick={downloadAll}
+                      disabled={isSaving}
                       className={`${hideSaveOnDesktop ? "hidden" : "hidden items-center gap-2.5 rounded-xl bg-white px-5 py-2.5 text-sm font-black text-[#0a0c10] shadow-[0_8px_20px_rgba(255,255,255,0.15)] transition hover:bg-slate-100 active:scale-95 sm:flex"}`}
                     >
                       <Download className="h-4.5 w-4.5" strokeWidth={3} />
-                      บันทึกทั้งหมด
+                      {isSaving ? "กำลังบันทึก..." : previewImages.length > 1 && !usesPhotos ? "บันทึกทั้งหมด (ZIP)" : "บันทึกทั้งหมด"}
                     </button>
                   </>
                 ) : null}
 
                 <button
                   type="button"
-                  onClick={() => setShowPreview(false)}
+                  onClick={closePreview}
+                  aria-label="ปิดตัวอย่างเอกสาร"
                   className="group flex h-10 w-10 items-center justify-center rounded-xl bg-white/5 text-white/50 transition hover:bg-rose-500/10 hover:text-rose-500 active:scale-95 sm:h-12 sm:w-12"
                 >
                   <X className="h-6 w-6 transition group-hover:rotate-90" strokeWidth={2.5} />
@@ -344,6 +312,8 @@ export function PackingListPrintButton({
                   </div>
                 ) : null}
 
+                {errorMessage ? <p role="alert" className="text-sm text-red-300">{errorMessage}</p> : null}
+                {!isCapturing && previewImages.length > 1 ? <p style={{ color: "#cbd5e1" }} className="text-sm text-slate-300">{usesPhotos ? "กดบันทึกรูป แล้วเลือกบันทึกภาพในเมนูแชร์ หรือกดค้างที่ภาพเพื่อบันทึกทีละรูป" : "บันทึกรูป PNG ครบทุกหน้าในไฟล์ ZIP เดียว หรือกดค้างที่ภาพเพื่อบันทึกทีละรูป"}</p> : null}
                 {previewImages.map((image, index) => (
                   <div key={image.name} className="group relative flex w-full flex-col items-center">
                     <div className="mb-4 flex items-center gap-3 self-start sm:absolute sm:-left-20 sm:mb-0 sm:flex-col sm:self-auto">
@@ -355,7 +325,7 @@ export function PackingListPrintButton({
 
                     <div className="relative w-full overflow-hidden rounded-sm bg-white shadow-[0_40px_100px_rgba(0,0,0,0.6)] ring-1 ring-white/5 transition duration-500 group-hover:scale-[1.02] group-hover:shadow-[0_50px_120px_rgba(0,0,0,0.8)]">
                       {/* eslint-disable-next-line @next/next/no-img-element */}
-                      <img src={image.dataUrl} alt={`${documentTitle} หน้า ${index + 1}`} className="block h-auto w-full bg-white" />
+                      <img src={image.url} width={image.width} height={image.height} loading="lazy" decoding="async" alt={`${documentTitle} หน้า ${index + 1}`} className="block h-auto w-full bg-white" />
                       <div className="pointer-events-none absolute inset-0 bg-gradient-to-tr from-transparent via-white/5 to-transparent opacity-0 transition-opacity duration-700 group-hover:opacity-100" />
                     </div>
                   </div>
@@ -368,10 +338,11 @@ export function PackingListPrintButton({
                 <button
                   type="button"
                   onClick={downloadAll}
+                      disabled={isSaving}
                   className="flex w-full items-center justify-center gap-3 rounded-2xl bg-emerald-600 py-4 text-lg font-black text-white shadow-[0_15px_30px_rgba(255,255,255,0.1)] transition active:scale-95"
                 >
                   <Download className="h-6 w-6 text-white" strokeWidth={3} />
-                  บันทึกรูป
+                  {isSaving ? "กำลังบันทึก..." : usesPhotos ? "บันทึกรูปทั้งหมด" : previewImages.length > 1 ? "บันทึกรูปทั้งหมด (ZIP)" : "บันทึกรูป"}
                 </button>
               </div>
             ) : null}

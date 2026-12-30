@@ -5,6 +5,7 @@ import test from "node:test";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import ts from "typescript";
+import * as printSelection from "../../src/lib/orders/print-selection.ts";
 
 const loadedModule = { exports: {} };
 const source = readFileSync("src/components/print/factory-order-sheet-layout.tsx", "utf8");
@@ -87,6 +88,7 @@ test("print choices preserve the date range and only the priced choice requests 
 });
 
 test("print page reads current product costs scoped to the organization only when prices are requested", async () => {
+  const customerId = "11111111-1111-4111-8111-111111111111";
   for (const showPrices of [undefined, "1"]) {
     const queries = [];
     const pageModule = { exports: {} };
@@ -100,13 +102,14 @@ test("print page reads current product costs scoped to the organization only whe
       compilerOptions: { module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX },
     }).outputText)((id) => {
       if (id === "@/lib/auth/authorization") return { requireAnyRole: async () => ({ organizationId: "org1" }) };
-      if (id === "@/lib/orders/vehicle-product-summary") return { getVehicleProductSummaryData: async () => data };
+      if (id === "@/lib/orders/vehicle-product-summary") return { getVehicleProductSummaryData: async (...args) => { assert.deepEqual(args, ["org1", "2026-11-25", "2026-11-25", [customerId]]); return data; } };
+      if (id === "@/lib/orders/print-selection") return printSelection;
       if (id === "@/lib/supabase/admin") return { getSupabaseAdmin: () => ({ from: (table) => { queries.push(["from", table]); return query; } }) };
       if (id === "@/components/print/factory-order-sheet-layout") return { FactoryOrderSheetLayout };
       if (id.startsWith("@/")) return new Proxy({}, { get: () => () => null });
       return createRequire(import.meta.url)(id);
     }, pageModule.exports);
-    const wrapper = await pageModule.exports.default({ searchParams: Promise.resolve({ date: "2026-11-25", showPrices }) });
+    const wrapper = await pageModule.exports.default({ searchParams: Promise.resolve({ date: "2026-11-25", showPrices, customers: customerId }) });
     const page = await wrapper.props.children.type(wrapper.props.children.props);
     function findSheet(element) {
       if (!React.isValidElement(element)) return null;

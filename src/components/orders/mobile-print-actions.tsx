@@ -18,9 +18,8 @@ import {
   type PackingListSummaryStore,
 } from "./packing-list-summary-button";
 import { IncomingOrdersDeliveryActions } from "./incoming-orders-delivery-actions";
-import { PrintFactoryOrderSheetButton } from "./print-factory-order-sheet-button";
-import { PrintPackingListButton } from "./print-packing-list-button";
-import { PrintVehicleProductSummaryButton } from "./print-vehicle-product-summary-button";
+import { PrintOrderStoreButton } from "./print-order-store-button";
+import type { OrderPrintStore } from "@/lib/orders/print-selection";
 
 type VisibleOrderStore = {
   customerId: string;
@@ -43,6 +42,7 @@ type MobilePrintActionsProps = {
   summaryProducts: PackingListSummaryProduct[];
   summaryStores: PackingListSummaryStore[];
   visibleOrderStores: VisibleOrderStore[];
+  printStores: OrderPrintStore[];
 };
 
 type ActionCardProps = {
@@ -74,6 +74,7 @@ export function MobilePrintActions({
   summaryProducts,
   summaryStores,
   visibleOrderStores,
+  printStores,
 }: MobilePrintActionsProps) {
   const [isOpen, setIsOpen] = useState(false);
 
@@ -141,7 +142,7 @@ export function MobilePrintActions({
                     }
                     title="พิมพ์ใบจัดของ (ตารางมาตรฐาน)"
                     description="พิมพ์ใบจัดชุดสินค้าตามออเดอร์ในรูปแบบตารางมาตรฐาน เหมาะสำหรับการบรรจุทั่วไป"
-                    action={<PrintPackingListButton date={date} endDate={endDate} />}
+                    action={<PrintOrderStoreButton document="packing" date={date} endDate={endDate} stores={printStores} />}
                   />
 
                   <ActionCard
@@ -153,7 +154,9 @@ export function MobilePrintActions({
                     title="พิมพ์ใบจัดของ (สลับตาราง)"
                     description="พิมพ์ตารางใบจัดสินค้าแบบสลับแกนข้อมูล ช่วยประหยัดหน้ากระดาษและเช็กของง่ายขึ้นในกรณีที่ออเดอร์จำนวนมาก"
                     action={
-                      <PrintPackingListButton
+                      <PrintOrderStoreButton
+                        document="packing"
+                        stores={printStores}
                         date={date}
                         endDate={endDate}
                         layout="transposed"
@@ -170,7 +173,7 @@ export function MobilePrintActions({
                     }
                     title="พิมพ์ใบสรุปรายการแยกตามรถ"
                     description="พิมพ์เอกสารใบสรุปของขึ้นขนส่ง แยกรายละเอียดสินค้าตามรถจัดส่งแต่ละคัน"
-                    action={<PrintVehicleProductSummaryButton date={date} endDate={endDate} />}
+                    action={<PrintOrderStoreButton document="vehicle" date={date} endDate={endDate} stores={printStores} />}
                   />
 
                   <ActionCard
@@ -181,7 +184,7 @@ export function MobilePrintActions({
                     }
                     title="พิมพ์ใบสั่งของโรงงาน (A5 Landscape)"
                     description="พิมพ์ใบสั่งผลิตสินค้าบะหมี่และแผ่นเกี๊ยว ขนาด A5 แนวนอน ส่งโรงงานอนามัยโดยตรง"
-                    action={<PrintFactoryOrderSheetButton date={date} endDate={endDate} />}
+                    action={<PrintOrderStoreButton document="factory" date={date} endDate={endDate} stores={printStores} label="พิมพ์ใบสั่งของ" />}
                   />
 
                   <ActionCard

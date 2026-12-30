@@ -68,13 +68,14 @@ function getPackingListProductName(name: string, metadata: unknown) {
   return name;
 }
 
-async function fetchSummaryOrders(organizationId: string, date: string, endDate: string): Promise<OrderRow[]> {
+async function fetchSummaryOrders(organizationId: string, date: string, endDate: string, customerIds?: string[]): Promise<OrderRow[]> {
+  if (customerIds?.length === 0) return [];
   const admin = getSupabaseAdmin();
   const pageSize = 500;
   const orders: OrderRow[] = [];
   // Monthly ranges exceed the Data API row cap, so read every ordered page.
   for (let offset = 0; ; offset += pageSize) {
-    const { data, error } = await admin
+    const query = admin
       .from("orders")
       .select(`
         id,
@@ -90,6 +91,8 @@ async function fetchSummaryOrders(organizationId: string, date: string, endDate:
       .order("order_date", { ascending: true })
       .order("id", { ascending: true })
       .range(offset, offset + pageSize - 1);
+    if (customerIds) query.in("customer_id", customerIds);
+    const { data, error } = await query;
     if (error) throw new Error(error.message ?? "Failed to load orders for vehicle summary.");
     const page = (data ?? []) as OrderRow[];
     orders.push(...page);
@@ -101,16 +104,16 @@ export async function getVehicleProductSummaryData(
   organizationId: string,
   date: string,
   endDate: string,
+  customerIds?: string[],
 ): Promise<VehicleProductSummaryData> {
   const admin = getSupabaseAdmin();
 
   const [orders, productsResult, categoriesResult, categoryItemsResult, vehiclesResult] = await Promise.all([
-    fetchSummaryOrders(organizationId, date, endDate),
+    fetchSummaryOrders(organizationId, date, endDate, customerIds),
     admin
       .from("products")
       .select("id, sku, name, unit, display_order, metadata")
-      .eq("organization_id", organizationId)
-      .eq("is_active", true),
+      .eq("organization_id", organizationId),
     admin
       .from("product_categories")
       .select("id, sort_order")
@@ -140,13 +143,9 @@ export async function getVehicleProductSummaryData(
     categoryIdsByProductId.set(item.product_id, current);
   }
 
-  const activeProducts = ((productsResult.data ?? []) as DbProduct[]).filter((product) => {
-    const metadata = product.metadata && typeof product.metadata === "object" ? (product.metadata as Record<string, unknown>) : null;
-    return !metadata?.deleted;
-  });
-
+  // Historical orders retain their products even after they are hidden or deactivated.
   const sortedProducts = sortProductsByCategory(
-    activeProducts.map((product) => ({
+    ((productsResult.data ?? []) as DbProduct[]).map((product) => ({
       id: product.id,
       name: getPackingListProductName(product.name, product.metadata),
       display_order: product.display_order !== null && product.display_order !== undefined ? Number(product.display_order) : undefined,

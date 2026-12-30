@@ -13,6 +13,7 @@ import { requireAnyRole } from "@/lib/auth/authorization";
 import { sortProductsByCategory } from "@/lib/products/sort-by-category";
 import { getSupabaseAdmin } from "@/lib/supabase/admin";
 import { compareCustomerOrder } from "@/lib/settings/customer-order";
+import { parsePrintCustomerIds } from "@/lib/orders/print-selection";
 import { AutoPrint, PackingListPrintButton } from "./preview/print-button";
 
 export const metadata = { title: "ใบจัดของ" };
@@ -23,6 +24,7 @@ type Props = {
     endDate?: string;
     autoprint?: string;
     layout?: string;
+    customers?: string;
   }>;
 };
 
@@ -121,6 +123,34 @@ function getThaiDateLabel(value: string) {
   }
 }
 
+async function fetchPackingOrders(organizationId: string, date: string, endDate: string, customerIds?: string[]): Promise<OrderWithRelations[]> {
+  if (customerIds?.length === 0) return [];
+  const admin = getSupabaseAdmin();
+  const orders: OrderWithRelations[] = [];
+  for (let offset = 0; ; offset += 500) {
+    const query = admin.from("orders")
+      .select(`
+        id, order_date,
+        customers!inner(id, name, customer_code, sort_order, default_vehicle_id, vehicles(id, name)),
+        delivery_notes!order_id(vehicle_id, status, vehicles(id, name)),
+        order_items(product_id, quantity, sale_unit_label, products!inner(name, sku))
+      `)
+      .eq("organization_id", organizationId)
+      .neq("status", "cancelled")
+      .gte("order_date", date)
+      .lte("order_date", endDate)
+      .order("order_date", { ascending: true })
+      .order("id", { ascending: true })
+      .range(offset, offset + 499);
+    if (customerIds) query.in("customer_id", customerIds);
+    const { data, error } = await query;
+    if (error) throw new Error(error.message ?? "โหลดออเดอร์สำหรับใบจัดของไม่สำเร็จ");
+    const page = (data ?? []) as unknown as OrderWithRelations[];
+    orders.push(...page);
+    if (page.length < 500) return orders;
+  }
+}
+
 export default async function PackingListWrapper({ searchParams }: Props) {
   return (
     <Suspense fallback={<PageLoader />}>
@@ -137,40 +167,17 @@ async function PackingListPage({ searchParams }: Props) {
   const date =
     params.date ?? new Date().toLocaleDateString("sv-SE", { timeZone: "Asia/Bangkok" });
   const endDate = params.endDate || date;
+  const customerIds = parsePrintCustomerIds(params.customers);
 
   const admin = getSupabaseAdmin();
-  const ordersQueryBase = admin
-    .from("orders")
-    .select(`
-      id,
-      order_date,
-      customers!inner(id, name, customer_code, sort_order, default_vehicle_id, vehicles(id, name)),
-      delivery_notes!order_id(vehicle_id, status, vehicles(id, name)),
-      order_items(
-        product_id,
-        quantity,
-        sale_unit_label,
-        products!inner(name, sku)
-      )
-    `)
-    .eq("organization_id", session.organizationId)
-    .neq("status", "cancelled");
-
-  const filteredOrdersQuery =
-    endDate && endDate !== date
-      ? ordersQueryBase.gte("order_date", date).lte("order_date", endDate)
-      : ordersQueryBase.eq("order_date", date);
-
-  const [vehicleRows, ordersResult, productsDb, categoriesDb, categoryItemsDb] = await Promise.all([
+  const [vehicleRows, rawOrders, productsDb, categoriesDb, categoryItemsDb] = await Promise.all([
     admin
       .from("vehicles")
       .select("id, name")
       .eq("organization_id", session.organizationId)
       .order("sort_order", { ascending: true })
       .order("created_at", { ascending: true }),
-    filteredOrdersQuery.order("order_date", { ascending: true }).order("created_at", {
-      ascending: true,
-    }),
+    fetchPackingOrders(session.organizationId, date, endDate, customerIds),
     admin
       .from("products")
       .select("id, name, display_order, metadata")
@@ -185,6 +192,10 @@ async function PackingListPage({ searchParams }: Props) {
       .select("product_category_id, product_id")
       .eq("organization_id", session.organizationId),
   ]);
+
+  for (const result of [vehicleRows, productsDb, categoriesDb, categoryItemsDb]) {
+    if (result.error) throw new Error(result.error.message ?? "โหลดข้อมูลใบจัดของไม่สำเร็จ");
+  }
 
   const vehicles: PackingListVehicle[] = (vehicleRows.data ?? []).map(
     (vehicle: { id: string; name: string }) => ({
@@ -201,13 +212,7 @@ async function PackingListPage({ searchParams }: Props) {
     categoryIdsByProductId.set(item.product_id, current);
   }
 
-  const dbProductsList = (productsDb.data ?? []).filter((product: DbProduct) => {
-    const metadata =
-      product.metadata && typeof product.metadata === "object"
-        ? (product.metadata as Record<string, unknown>)
-        : null;
-    return !metadata?.deleted;
-  });
+  const dbProductsList = productsDb.data ?? [];
 
   const packingListNameByProductId = new Map(
     dbProductsList.map((product: DbProduct) => [
@@ -237,7 +242,6 @@ async function PackingListPage({ searchParams }: Props) {
     productSortIndexMap.set(product.id, index);
   });
 
-  const rawOrders = (ordersResult.data ?? []) as unknown as OrderWithRelations[];
   const ordersByDate = new Map<string, OrderWithRelations[]>();
 
   for (const order of rawOrders) {
@@ -397,6 +401,7 @@ async function PackingListPage({ searchParams }: Props) {
         <div className="flex items-center gap-2 flex-nowrap">
           <div>
             <PrintPackingListButton
+              customerIds={customerIds}
               date={date}
               endDate={endDate}
               layout={layout === "standard" ? "transposed" : "standard"}
